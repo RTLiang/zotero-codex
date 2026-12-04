@@ -80,6 +80,8 @@ Before using selectors, inspect the current DOM snapshot. Classes and `data-zcs-
 
 `click` and `dblclick` choose a visible client rectangle whose center actually hits the target or its descendant, then send native pointer actions. This covers multiline inline links whose bounding-box center falls in blank space. The chosen rectangle is recorded as `pointer-target`; an obscured target fails explicitly instead of reporting a successful empty click. `focus` only focuses the window; follow it with `snapshot LABEL` to capture pixels.
 
+Use `hover SELECTOR --run "$verify_run"` to move the native pointer without pressing a button. To capture the result, add `--capture LABEL`; a read-only condition can check `:hover` and the computed visibility of hover controls. Hover a different visible control to check that the original state clears.
+
 Pointer presses last 100 ms. On macOS, a zero-duration down/up pair can deliver trusted mouse events without a `click`, leaving controls unchanged. Keep this pause for both ordinary controls and the reader context-pane toggle, and assert the resulting visible state after an action.
 
 The `>>>` traversal records each embedding element's coordinates explicitly. Zotero's XUL `browser` content window can have a null `frameElement`; walking that property would omit the reader toolbar's offset and click the tab strip instead.
@@ -124,6 +126,6 @@ Cleanup verifies that the recorded PID's command still names this profile, stops
 
 ## Helpers
 
-All invocations above use [scripts/control.mjs](scripts/control.mjs), which is executable and uses only Node built-ins. Its commands are `launch`, `doctor`, `windows`, `focus`, `seed`, `prove`, `click`, `dblclick`, `drag`, `drag2d`, `wheel`, `zoom`, `fill`, `key`, `native-key`, `select`, `check`, `snapshot`, `read`, `close-window`, and `cleanup`; each accepts `--run DIRECTORY`. UI commands also accept `--window preferences`. `seed` and `prove` accept `--entry library|reader`.
+All invocations above use [scripts/control.mjs](scripts/control.mjs), which is executable and uses only Node built-ins. Its commands are `launch`, `doctor`, `windows`, `focus`, `seed`, `prove`, `click`, `hover`, `dblclick`, `drag`, `drag2d`, `wheel`, `zoom`, `fill`, `key`, `native-key`, `select`, `check`, `snapshot`, `read`, `close-window`, and `cleanup`; each accepts `--run DIRECTORY`. UI commands also accept `--window preferences`. `seed` and `prove` accept `--entry library|reader`.
 
 After application changes, use `/maintain-verification-skill` to update the feature map and rerun the affected native paths.
