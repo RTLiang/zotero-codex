@@ -101,7 +101,7 @@ interface Creator {
 type TranscriptEntry =
   | { id: string; turnID: string; role: "interactiveUI"; document: InteractiveUIDocument }
   | { id: unknown; turnID: string; role: "user"; text: string; images: InputImage[]; selections: ContextSelection[] }
-  | { id: unknown; turnID: string; role: "assistant"; phase: string | null; text: string }
+  | { id: unknown; turnID: string; role: "assistant"; phase: string | null; text: string; completedAt?: number }
   | { id: unknown; turnID: string; role: "generatedImage"; images: { url: string; name: string }[] }
   | { id: string; turnID: string; role: "activity"; text: string; item: unknown };
 
@@ -460,6 +460,7 @@ interface ProtocolModule {
     const output: TranscriptEntry[] = [];
     for (const turn of Array.isArray(turns) ? turns : []) {
       const turnID = typeof turn?.id === "string" ? turn.id : "";
+      const completedAt = turn?.completedAt;
       for (const item of Array.isArray(turn?.items) ? turn.items : []) {
         if (!item || typeof item !== "object") continue;
         if (item.type === "userMessage") {
@@ -478,6 +479,9 @@ interface ProtocolModule {
               role: "assistant",
               phase: item.phase || null,
               text,
+              ...(Number.isSafeInteger(completedAt) && completedAt > 0 && completedAt <= 8.64e12
+                ? { completedAt }
+                : {}),
             });
           }
           continue;

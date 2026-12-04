@@ -288,3 +288,4 @@ zotero-codex-diagram-pan-hint =
     .title = Drag to pan · Two-finger pan · Pinch to zoom
 
 zotero-codex-preparing-context = Preparing context…
+zotero-codex-response-time = Completed at { $time }

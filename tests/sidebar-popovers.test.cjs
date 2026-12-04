@@ -24,6 +24,7 @@ function mountedView() {
     createElement(tag = "div") {
       return {
         ownerDocument: doc, localName: tag, children: [], dataset: {}, attributes: {}, hidden: false, value: "", listeners: new Map(),
+        get childElementCount() { return this.children.length; },
         style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} },
         setAttribute(key, value) { this.attributes[key] = value; },
         getAttribute(key) { return this.attributes[key]; },
@@ -87,6 +88,20 @@ test("composer and sent messages expose complete selected text as plain text", (
   const quote = flatten(entry).find(node => node.className === "zcs-selection-text");
   assert.equal(quote.textContent, selection.text);
   assert.equal(quote.children.length, 0);
+});
+
+test("each completed reply shows its own completion time", () => {
+  const view = mountedView();
+  const first = view.appendEntry({ role: "assistant", completedAt: 1796340000 });
+  view.appendEntry({ role: "user" });
+  const second = view.appendEntry({ role: "assistant", completedAt: 1796343600 });
+  view.appendEntry({ role: "user" });
+  const streaming = view.appendEntry({ role: "assistant" }, { streaming: true });
+  const replyTime = node => node.children.flatMap(child => child.children)
+    .find(child => child.localName === "time")?.dateTime;
+  assert.equal(replyTime(first), new Date(1796340000 * 1000).toISOString());
+  assert.equal(replyTime(second), new Date(1796343600 * 1000).toISOString());
+  assert.equal(replyTime(streaming), undefined);
 });
 
 test("paper context stays out of the composer while the add menu remains available", () => {

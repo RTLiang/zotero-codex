@@ -124,6 +124,7 @@ test("flattens full turn history for the sidebar", () => {
   const entries = Protocol.flattenTurns([
     {
       id: "turn-1",
+      completedAt: 1796340000,
       items: [
         { id: "u1", type: "userMessage", content: [{ type: "text", text: "解释这个文档" }] },
         { id: "a1", type: "agentMessage", phase: "commentary", text: "正在读取。" },
@@ -139,6 +140,7 @@ test("flattens full turn history for the sidebar", () => {
     "assistant",
   ]);
   assert.equal(entries[1].phase, "commentary");
+  assert.equal(entries[3].completedAt, 1796340000);
   assert.match(entries[2].text, /Web search/u);
   assert.equal(entries[2].item.query, "example document");
   assert.equal(

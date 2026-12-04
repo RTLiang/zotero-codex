@@ -2439,10 +2439,14 @@
         const reader = opened || global.Zotero.Reader._readers?.find(
           (candidate) => candidate.itemID === attachmentID && !candidate._isTabClosed,
         );
-        if (reference.query || reference.quote || reference.sectionNumber || reference.sectionTitle) {
+        if (reference.position || reference.query || reference.quote || reference.sectionNumber || reference.sectionTitle) {
           if (!reader) throw new Error("Could not open the PDF reader");
           await reader._initPromise;
           await reader._internalReader?._primaryView?.initializedPromise;
+          if (reference.position) {
+            await reader.navigate({ position: reference.position });
+            return;
+          }
           const internal = reader._internalReader;
           if (reference.sectionNumber || reference.sectionTitle) {
             const pdfDocument = internal?._primaryView?._iframeWindow
@@ -2611,6 +2615,27 @@
       }
     }
 
+    linkSelection(container, label, selection) {
+      const attachmentID = selection.attachmentID || this.context?.attachmentID;
+      label.type = "button";
+      label.classList.add("zcs-selection-link");
+      if (!attachmentID || !selection.pageNumber) {
+        label.disabled = true;
+        return;
+      }
+      label.addEventListener("click", () => this.openPdfReference({
+        pageNumber: selection.pageNumber,
+        position: selection.position,
+        quote: selection.text,
+      }, attachmentID));
+      container.addEventListener("click", (event) => {
+        if (!event.target.closest?.(".zcs-selection-text")) return;
+        const selected = this.doc.getSelection?.();
+        if (selected && !selected.isCollapsed && container.contains(selected.anchorNode)) return;
+        label.click();
+      });
+    }
+
     renderSelections({ highlightSelectionID = "" } = {}) {
       const container = this.elements.selections;
       container.replaceChildren();
@@ -2638,12 +2663,13 @@
         const page = liveSelection.pageLabel || liveSelection.pageNumber || "?";
         const label = createL10n(
           this.doc,
-          "span",
+          "button",
           "",
           "zotero-codex-current-selection-page",
           `Current selection · page ${page}`,
           { page },
         );
+        this.linkSelection(chip, label, liveSelection);
         const remove = create(this.doc, "button", "zcs-selection-remove", "×");
         remove.type = "button";
         remove.title = "Remove the current selection";
@@ -2659,12 +2685,13 @@
         const page = selection.pageLabel || selection.pageNumber || "?";
         const label = createL10n(
           this.doc,
-          "span",
+          "button",
           "",
           "zotero-codex-selection-page",
           `Selection · page ${page}`,
           { page },
         );
+        this.linkSelection(chip, label, selection);
         const remove = create(this.doc, "button", "zcs-selection-remove", "×");
         remove.title = "Remove this selection";
         setL10n(remove, "zotero-codex-remove-selection");
@@ -2785,11 +2812,10 @@
         );
         chip.dataset.new = "true";
         const copy = create(this.doc, "span", "zcs-attachment-copy");
-        copy.append(
-          page
+        const label = page
             ? createL10n(
                 this.doc,
-                "span",
+                "button",
                 "zcs-attachment-title",
                 "zotero-codex-current-selection-page",
                 `Current selection · page ${page}`,
@@ -2797,11 +2823,13 @@
               )
             : createL10n(
                 this.doc,
-                "span",
+                "button",
                 "zcs-attachment-title",
                 "zotero-codex-current-selection",
                 "Current selection",
-              ),
+              );
+        this.linkSelection(copy, label, liveSelection);
+        copy.append(label,
           create(this.doc, "span", "zcs-selection-text", liveSelection.text),
         );
         const remove = create(this.doc, "button", "zcs-attachment-remove", "×");
@@ -2820,11 +2848,10 @@
         const chip = create(this.doc, "div", "zcs-attachment-chip zcs-selection-attachment");
         if (selection.id === highlightSelectionID) chip.dataset.new = "true";
         const copy = create(this.doc, "span", "zcs-attachment-copy");
-        copy.append(
-          page
+        const label = page
             ? createL10n(
                 this.doc,
-                "span",
+                "button",
                 "zcs-attachment-title",
                 "zotero-codex-selection-added-page",
                 `Selection added · page ${page}`,
@@ -2832,11 +2859,13 @@
               )
             : createL10n(
                 this.doc,
-                "span",
+                "button",
                 "zcs-attachment-title",
                 "zotero-codex-selection-added",
                 "Selection added",
-              ),
+              );
+        this.linkSelection(copy, label, selection);
+        copy.append(label,
           create(this.doc, "span", "zcs-selection-text", selection.text),
         );
         const remove = create(this.doc, "button", "zcs-attachment-remove", "×");
@@ -3703,9 +3732,10 @@
         for (const selection of entry.selections) {
           const quote = create(this.doc, "blockquote", "zcs-message-selection");
           const page = selection.pageLabel || selection.pageNumber || "?";
-          quote.append(
-            createL10n(this.doc, "div", "zcs-attachment-meta", "zotero-codex-selection-page",
-              `Selection · page ${page}`, { page }),
+          const label = createL10n(this.doc, "button", "zcs-attachment-meta", "zotero-codex-selection-page",
+            `Selection · page ${page}`, { page });
+          this.linkSelection(quote, label, selection);
+          quote.append(label,
             create(this.doc, "div", "zcs-selection-text", selection.text),
           );
           selections.append(quote);
@@ -3724,6 +3754,17 @@
       article.querySelector(".zcs-message-actions")?.remove();
       if (!streaming && (entry.role === "user" || entry.role === "assistant") && entry.phase !== "commentary") {
         const actions = create(this.doc, "div", "zcs-message-actions");
+        if (entry.role === "assistant" && entry.completedAt) {
+          const date = new Date(entry.completedAt * 1000);
+          const formatted = new Intl.DateTimeFormat(this.manager.locale, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }).format(date);
+          const time = createL10n(this.doc, "time", "zcs-response-time",
+            "zotero-codex-response-time", `Completed at ${formatted}`, { time: formatted });
+          time.dateTime = date.toISOString();
+          actions.append(time);
+        }
         if (entry.text) {
           const copyButton = createL10n(
             this.doc,
@@ -5109,9 +5150,15 @@
       if (!text || !Number.isSafeInteger(attachmentID)) return;
       this.ensureLocalization(doc.defaultView);
       this.ensureStyles(doc);
-      const pageIndex = Number(params?.annotation?.position?.pageIndex);
+      const position = params?.annotation?.position;
+      const pageIndex = Number(position?.pageIndex);
       const selection = {
         text,
+        attachmentID,
+        position: Number.isInteger(pageIndex) && position?.rects?.length
+          ? { pageIndex, rects: position.rects, ...(position.nextPageRects?.length
+            ? { nextPageRects: position.nextPageRects } : {}) }
+          : undefined,
         pageNumber: Number.isInteger(pageIndex) ? pageIndex + 1 : null,
         pageLabel: String(params?.annotation?.pageLabel || "").trim(),
       };

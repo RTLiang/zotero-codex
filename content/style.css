@@ -1006,6 +1006,13 @@ width: fit-content;
   background: var(--zcs-soft) !important;
 }
 
+.zcs-response-time {
+  padding-inline: 7px;
+  color: var(--zcs-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
 .zcs-clipboard-fallback {
   position: fixed;
   width: 1px;
@@ -2001,12 +2008,28 @@ display: flex;
   color: CanvasText;
 }
 
-.zcs-selection-chip > span {
+.zcs-selection-chip > .zcs-selection-link {
   min-width: 0;
   flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.zcs-shell button.zcs-selection-link {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zcs-selection-link:not(:disabled):hover,
+.zcs-selection-link:not(:disabled) + .zcs-selection-text:hover {
+  cursor: pointer;
+  text-decoration: underline;
 }
 
 .zcs-toast {

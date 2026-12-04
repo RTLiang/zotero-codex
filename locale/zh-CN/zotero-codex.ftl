@@ -288,3 +288,4 @@ zotero-codex-diagram-pan-hint =
     .title = 拖动平移 · 双指移动 · 捏合缩放
 
 zotero-codex-preparing-context = 正在准备上下文…
+zotero-codex-response-time = 完成于 { $time }
