@@ -244,6 +244,7 @@ const elementScript = `
 async function drive(client, action, selector, value = "", secondValue = "") {
   const scripts = {
     click: `${elementScript} e.scrollIntoView({block:'nearest'}); return true;`,
+    hover: `${elementScript} e.scrollIntoView({block:'nearest'}); return true;`,
     dblclick: `${elementScript} e.scrollIntoView({block:'nearest'}); return true;`,
     drag: `${elementScript} e.scrollIntoView({block:'nearest'}); return true;`,
     drag2d: `${elementScript} e.scrollIntoView({block:'nearest'}); return true;`,
@@ -266,7 +267,7 @@ async function drive(client, action, selector, value = "", secondValue = "") {
   if (action === "native-key") assert.ok(nativeKeys[value], "Unsupported native key");
   record("action", { action, selector, value, secondValue });
   let result = await client.evaluate(scripts[action], [selector, value]);
-  if (["click", "dblclick", "drag", "drag2d", "wheel", "zoom"].includes(action)) {
+  if (["click", "hover", "dblclick", "drag", "drag2d", "wheel", "zoom"].includes(action)) {
     const point = await client.evaluate(`${elementScript}
       let point;
       const rects=[...e.getClientRects()];
@@ -278,7 +279,7 @@ async function drive(client, action, selector, value = "", secondValue = "") {
         const hit=e.ownerDocument.elementFromPoint(x,y);
         if (hit===e || e.contains(hit)) { point={x,y,rectangle:index}; break; }
       }
-      if (!point) throw new Error('No unobscured click rectangle: '+arguments[0]);
+      if (!point) throw new Error('No unobscured pointer target: '+arguments[0]);
       let {x,y}=point;
       for (const offset of frameOffsets) {x+=offset.x; y+=offset.y;}
       return {x:Math.round(x), y:Math.round(y), rectangle:point.rectangle, rectangles:rects.length};`, [selector]);
@@ -303,7 +304,7 @@ async function drive(client, action, selector, value = "", secondValue = "") {
           { type: "pointerMove", origin: "viewport", x: point.x + (action === "drag2d" ? Number(value) : 0),
             y: point.y + Number(action === "drag2d" ? secondValue : value), duration: 400 },
           { type: "pause", duration: 100 }, { type: "pointerUp", button: 0 },
-        ] : Array.from({length:action === "dblclick" ? 2 : 1},()=>[
+        ] : Array.from({length:action === "hover" ? 0 : action === "dblclick" ? 2 : 1},()=>[
           { type: "pointerDown", button: 0 }, { type: "pause", duration: 100 },
           { type: "pointerUp", button: 0 },
         ]).flat()),
@@ -595,7 +596,7 @@ async function cleanup() {
 async function main() {
   if (command === "launch") return launch();
   if (command === "cleanup") return cleanup();
-  assert.ok(["doctor","windows","focus","seed","prove","snapshot","read","click","dblclick","drag","drag2d","wheel","zoom","fill","key","native-key","select","check","close-window"].includes(command), "Use launch|doctor|windows|focus|seed|prove|snapshot LABEL|read SCRIPT_FILE|click SELECTOR|dblclick SELECTOR|drag SELECTOR DELTA_Y|drag2d SELECTOR DELTA_X DELTA_Y|wheel SELECTOR DELTA_X DELTA_Y|zoom SELECTOR DELTA_Y|fill SELECTOR VALUE|key SELECTOR KEY|native-key SELECTOR KEY|select SELECTOR VALUE|check SELECTOR true|close-window --window preferences|cleanup --run DIRECTORY [--entry library|reader]");
+  assert.ok(["doctor","windows","focus","seed","prove","snapshot","read","click","hover","dblclick","drag","drag2d","wheel","zoom","fill","key","native-key","select","check","close-window"].includes(command), "Use launch|doctor|windows|focus|seed|prove|snapshot LABEL|read SCRIPT_FILE|click SELECTOR|hover SELECTOR|dblclick SELECTOR|drag SELECTOR DELTA_Y|drag2d SELECTOR DELTA_X DELTA_Y|wheel SELECTOR DELTA_X DELTA_Y|zoom SELECTOR DELTA_Y|fill SELECTOR VALUE|key SELECTOR KEY|native-key SELECTOR KEY|select SELECTOR VALUE|check SELECTOR true|close-window --window preferences|cleanup --run DIRECTORY [--entry library|reader]");
   const client = await connect();
   try {
     let result;
