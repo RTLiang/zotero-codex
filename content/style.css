@@ -2148,6 +2148,12 @@ display: flex;
   margin-top: 20px;
 }
 .zcs-suggestion {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  max-height: none;
+  margin: 0;
   padding: 7px 10px;
   border: 1px solid var(--zcs-border) !important;
   border-radius: 8px;
