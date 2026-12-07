@@ -2192,7 +2192,7 @@ display: flex;
   box-shadow: none;
 }
 
-.zcs-shell.zcs-ax :is(input:not([type="checkbox"]), textarea, select):focus-visible {
+.zcs-shell.zcs-ax :is(input:not([type="checkbox"]), textarea:not(.zcs-input), select):focus-visible {
   outline: 2px solid CanvasText;
   outline-offset: 2px;
 }
