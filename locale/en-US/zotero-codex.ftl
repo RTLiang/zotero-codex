@@ -49,6 +49,7 @@ zotero-codex-show-work-process-control =
 
 zotero-codex-composer-input =
     .placeholder = Ask anything
+    .aria-label = Message
 zotero-codex-add-context =
     .title = Add attachment
     .aria-label = Add attachment
@@ -286,6 +287,8 @@ zotero-codex-diagram-zoom-out =
 zotero-codex-diagram-fit = Fit
 zotero-codex-diagram-pan-hint =
     .title = Drag to pan · Two-finger pan · Pinch to zoom
+    .aria-label = Diagram canvas
+zotero-codex-diagram-keyboard-hint = Arrow keys to pan · Shift + arrow keys for larger steps
 
 zotero-codex-preparing-context = Preparing context…
 zotero-codex-response-time = Completed at { $time }

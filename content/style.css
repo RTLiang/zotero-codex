@@ -921,6 +921,25 @@ width: fit-content;
   cursor: grabbing;
 }
 
+.zcs-diagram-keyboard-hint {
+  display: none;
+  margin: 0;
+  font: 12px/1.5 system-ui, sans-serif;
+}
+
+.zcs-image-dialog.zcs-ax .zcs-diagram-keyboard-hint {
+  display: block;
+}
+
+.zcs-image-dialog:not(.zcs-ax) .zcs-diagram-dialog-stage:focus {
+  outline: none;
+}
+
+.zcs-image-dialog.zcs-ax :is(button, [tabindex]):focus-visible {
+  outline: 2px solid CanvasText;
+  outline-offset: -3px;
+}
+
 .zcs-diagram-dialog-canvas {
   position: absolute;
   top: 0;
@@ -2171,6 +2190,11 @@ display: flex;
 .zcs-shell :is(input:not([type="checkbox"]), textarea, select):is(:focus, :focus-visible) {
   outline: none;
   box-shadow: none;
+}
+
+.zcs-shell.zcs-ax :is(input:not([type="checkbox"]), textarea, select):focus-visible {
+  outline: 2px solid CanvasText;
+  outline-offset: 2px;
 }
 
 @media (forced-colors: active) { .zcs-shell { --zcs-bg: Canvas; --zcs-card: Canvas; --zcs-fg: CanvasText; --zcs-border: ButtonBorder; --zcs-border-strong: ButtonBorder; --zcs-muted: CanvasText; --zcs-accent: Highlight; } }

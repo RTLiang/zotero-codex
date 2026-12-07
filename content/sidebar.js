@@ -60,9 +60,10 @@
     button.type = "button";
     button.setAttribute("aria-haspopup", "listbox");
     button.setAttribute("aria-expanded", "false");
-    button.setAttribute("aria-labelledby", fieldLabel.id);
     if (controlID) setL10n(button, controlID);
     const text = create(doc, "span", "zcs-model-choice-text", "—");
+    text.id = `${fieldLabel.id}-value`;
+    button.setAttribute("aria-labelledby", `${fieldLabel.id} ${text.id}`);
     button.append(text, create(doc, "span", "zcs-model-choice-chevron", "⌄"));
     const options = create(doc, "div", "zcs-model-options");
     options.id = `zcs-options-${fieldLabel.id}`;
@@ -90,6 +91,19 @@
       onSelect(value);
     });
     return option;
+  }
+
+  function observeAccessibility(onChange) {
+    const services = global.Services;
+    onChange(Boolean(services?.appinfo?.accessibilityEnabled));
+    if (!services?.obs) return () => {};
+    const observer = {
+      observe(_subject, _topic, data) {
+        if (data === "1" || data === "0") onChange(data === "1");
+      },
+    };
+    services.obs.addObserver(observer, "a11y-init-or-shutdown");
+    return () => services.obs.removeObserver(observer, "a11y-init-or-shutdown");
   }
 
   function createUIIcon(doc, name) {
@@ -1132,6 +1146,9 @@
       const modelTriggerName = create(doc, "span", "zcs-model-trigger-name", "Codex");
       const modelTriggerEffort = create(doc, "span", "zcs-model-trigger-effort");
       const modelTriggerSpeed = createL10n(doc, "span", "zcs-model-trigger-speed", "zotero-codex-speed-fast", "Fast");
+      modelTriggerName.id = `${pagePrefix}-model`;
+      modelTriggerEffort.id = `${pagePrefix}-effort`;
+      modelTriggerSpeed.id = `${pagePrefix}-speed`;
       modelTriggerSpeed.hidden = true;
       const modelChevron = create(doc, "span", "zcs-model-chevron");
       modelChevron.setAttribute("aria-hidden", "true");
@@ -1316,6 +1333,11 @@
         commandMenu,
       };
 
+      this.cleanupAccessibility = observeAccessibility(enabled => {
+        root.classList.toggle("zcs-ax", enabled);
+        this.imagePreviewDialog?.classList.toggle("zcs-ax", enabled);
+      });
+
       this.handlers = {
         permissionSettings: () => {
           this.togglePopover("permissions");
@@ -1325,7 +1347,7 @@
         threadHeaderContextMenu: (event) => {
           if (!this.threadID) return;
           event.preventDefault();
-          this.openThreadContextMenu(this.threadID, event.clientX, event.clientY);
+          this.openThreadContextMenu(this.threadID, event.clientX, event.clientY, threadButton);
         },
         toggleSettings: () => this.openSettings(),
         toggleContextMenu: () => this.togglePopover("context"),
@@ -1434,10 +1456,21 @@
         },
         documentPointerdown: (event) => this.handleDocumentPointerdown(event),
         permissionChange: () => this.savePermissions(),
-        documentKeydown: (event) => {
+        dismissKeydown: (event) => {
           if (event.key !== "Escape") return;
-          if (!this.elements.settingsView.hidden) this.closeSettings();
-          else this.closePopovers();
+          if (!root.contains(this.doc.activeElement)) return;
+          if (this.elements.settingsView.hidden && [this.elements.threadContextMenu, this.elements.threadPopover,
+            this.elements.contextPopover, this.elements.modelPopover, this.elements.permissionsCard].every(panel => panel.hidden)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!this.elements.threadContextMenu.hidden) {
+            this.elements.threadContextMenu.hidden = true;
+            this.contextMenuThreadID = "";
+            this.threadContextMenuOpener?.focus();
+            this.threadContextMenuOpener = null;
+          }
+          else if (!this.elements.settingsView.hidden) this.closeSettings();
+          else this.closePopovers("", { restoreFocus: true });
         },
       };
       threadButton.addEventListener("click", this.handlers.toggleThreads);
@@ -1484,7 +1517,7 @@
       composer.addEventListener("dragleave", this.handlers.dragleave);
       composer.addEventListener("drop", this.handlers.drop);
       doc.addEventListener("pointerdown", this.handlers.documentPointerdown);
-      doc.addEventListener("keydown", this.handlers.documentKeydown);
+      root.addEventListener("keydown", this.handlers.dismissKeydown);
       this.setStatus("idle", "");
       this.applyWorkProcessPreference();
       this.renderContextAttachment();
@@ -1611,11 +1644,14 @@
       this.showPage("chat");
     }
 
-    closePopovers(except = "") {
+    closePopovers(except = "", { restoreFocus = false } = {}) {
+      const active = this.doc.activeElement;
+      let focusTarget = null;
       this.hideCommandMenu();
       this.closeChoiceOptions();
       this.elements.threadContextMenu.hidden = true;
       this.contextMenuThreadID = "";
+      this.threadContextMenuOpener = null;
       const pairs = [
         ["threads", this.elements.threadPopover, this.elements.threadButton],
         ["context", this.elements.contextPopover, this.elements.contextAddButton],
@@ -1624,9 +1660,11 @@
       ];
       for (const [name, popover, trigger] of pairs) {
         if (name === except) continue;
+        if (restoreFocus && !popover.hidden && popover.contains(active)) focusTarget = trigger;
         popover.hidden = true;
         trigger.setAttribute("aria-expanded", "false");
       }
+      focusTarget?.focus();
     }
 
     togglePopover(name) {
@@ -2074,6 +2112,7 @@
         speedChoice,
         speedChoiceText,
         speedOptions,
+        modelTrigger,
         modelTriggerName,
         modelTriggerEffort,
         modelTriggerSpeed,
@@ -2097,6 +2136,7 @@
         modelTriggerEffort.textContent = "";
         modelTriggerEffort.hidden = true;
         modelTriggerSpeed.hidden = true;
+        modelTrigger.setAttribute("aria-describedby", modelTriggerName.id);
         return;
       }
 
@@ -2149,6 +2189,8 @@
         setPlainText(modelTriggerEffort, this.selectedEffort);
       }
       modelTriggerEffort.hidden = !this.selectedEffort;
+      modelTrigger.setAttribute("aria-describedby", [modelTriggerName, modelTriggerEffort, modelTriggerSpeed]
+        .filter(element => !element.hidden).map(element => element.id).join(" "));
     }
 
     setItem(item, tabType) {
@@ -3047,13 +3089,13 @@
         });
         row.addEventListener("contextmenu", (event) => {
           event.preventDefault();
-          this.openThreadContextMenu(thread.id, event.clientX, event.clientY);
+          this.openThreadContextMenu(thread.id, event.clientX, event.clientY, row);
         });
         row.addEventListener("keydown", (event) => {
           if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
           event.preventDefault();
           const rect = row.getBoundingClientRect();
-          this.openThreadContextMenu(thread.id, rect.left + 24, rect.bottom);
+          this.openThreadContextMenu(thread.id, rect.left + 24, rect.bottom, row);
         });
         list.append(row);
       }
@@ -3088,9 +3130,10 @@
       this.renderThreadPicker();
     }
 
-    openThreadContextMenu(threadID, clientX, clientY) {
+    openThreadContextMenu(threadID, clientX, clientY, opener = this.doc.activeElement) {
       if (!threadID || this.destroyed) return;
       this.closePopovers("threads");
+      this.threadContextMenuOpener = opener;
       this.contextMenuThreadID = threadID;
       const menu = this.elements.threadContextMenu;
       const root = this.elements.root.getBoundingClientRect();
@@ -3468,6 +3511,7 @@
       const doc = this.doc;
       const dialog = doc.createElementNS("http://www.w3.org/1999/xhtml", "dialog");
       dialog.className = "zcs-image-dialog";
+      dialog.classList.toggle("zcs-ax", Boolean(global.Services?.appinfo?.accessibilityEnabled));
       if (diagram) dialog.classList.add("zcs-diagram-dialog");
       dialog.setAttribute("aria-label", "Image preview");
       setL10n(dialog, "zotero-codex-image-preview-dialog");
@@ -3481,6 +3525,7 @@
       setL10n(close, "zotero-codex-image-preview-close");
       toolbar.append(caption, close);
       const stage = create(doc, "div", "zcs-image-dialog-stage");
+      let keyboardHint = null;
       const image = create(doc, "img", "zcs-image-dialog-image");
       image.src = source;
       image.alt = String(name || "");
@@ -3488,7 +3533,14 @@
       let removeResize = () => {};
       if (diagram) {
         stage.classList.add("zcs-diagram-dialog-stage");
+        stage.tabIndex = 0;
+        stage.setAttribute("role", "region");
+        keyboardHint = createL10n(doc, "p", "zcs-diagram-keyboard-hint", "zotero-codex-diagram-keyboard-hint",
+          "Arrow keys to pan · Shift + arrow keys for larger steps");
+        keyboardHint.id = `zcs-diagram-keys-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        stage.setAttribute("aria-describedby", keyboardHint.id);
         stage.title = "Drag to pan · Two-finger pan · Pinch to zoom";
+        stage.setAttribute("aria-label", "Diagram canvas");
         setL10n(stage, "zotero-codex-diagram-pan-hint");
         canvas = create(doc, "div", "zcs-diagram-dialog-canvas");
         image.draggable = false;
@@ -3555,6 +3607,18 @@
         zoomIn.addEventListener("click", () => zoom(scale * 1.25));
         fit.addEventListener("click", fitImage);
         stage.addEventListener("dblclick", fitImage);
+        stage.addEventListener("keydown", (event) => {
+          if (event.altKey || event.ctrlKey || event.metaKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const step = event.shiftKey ? 160 : 40;
+          if (event.key === "ArrowLeft") offsetX += step;
+          if (event.key === "ArrowRight") offsetX -= step;
+          if (event.key === "ArrowUp") offsetY += step;
+          if (event.key === "ArrowDown") offsetY -= step;
+          fitting = false;
+          paint();
+        });
         stage.addEventListener("wheel", (event) => {
           event.preventDefault();
           const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.clientHeight : 1;
@@ -3610,6 +3674,7 @@
         removeResize = () => doc.defaultView.removeEventListener("resize", resized);
       } else stage.append(image);
       dialog.append(toolbar, stage);
+      if (keyboardHint) dialog.append(keyboardHint);
       const dismiss = () => dialog.close();
       close.addEventListener("click", dismiss);
       dialog.addEventListener("click", (event) => {
@@ -3618,10 +3683,12 @@
       dialog.addEventListener("close", () => {
         removeResize();
         dialog.remove();
+        if (this.imagePreviewDialog === dialog) this.imagePreviewDialog = null;
         if (this.closeImagePreview === dismiss) this.closeImagePreview = null;
         if (!this.closeImagePreview && preview.isConnected && !this.destroyed) preview.focus({ preventScroll: true });
       }, { once: true });
       doc.documentElement.append(dialog);
+      this.imagePreviewDialog = dialog;
       dialog.showModal();
       this.closeImagePreview = dismiss;
       close.focus();
@@ -4533,6 +4600,7 @@
       this.shellResize = null;
       this.hidePendingResponse();
       this.cleanupClient?.();
+      this.cleanupAccessibility?.();
       const e = this.elements;
       e.threadButton.removeEventListener("click", this.handlers.toggleThreads);
       e.headerNewButton.removeEventListener("click", this.handlers.newTask);
@@ -4578,7 +4646,7 @@
       e.composer.removeEventListener("dragleave", this.handlers.dragleave);
       e.composer.removeEventListener("drop", this.handlers.drop);
       this.doc.removeEventListener("pointerdown", this.handlers.documentPointerdown);
-      this.doc.removeEventListener("keydown", this.handlers.documentKeydown);
+      e.root.removeEventListener("keydown", this.handlers.dismissKeydown);
       this.body.replaceChildren();
     }
   }

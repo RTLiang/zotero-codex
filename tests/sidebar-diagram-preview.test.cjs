@@ -43,6 +43,7 @@ function fixture(diagram = true) {
       node.classList = {
         add(name) { node.className += ` ${name}`; },
         remove(name) { node.className = node.className.split(" ").filter(value => value !== name).join(" "); },
+        toggle(name, enabled) { if (enabled) this.add(name); else this.remove(name); },
       };
       return node;
     },
@@ -148,4 +149,20 @@ test("ordinary image previews retain background dismissal", () => {
   const f = fixture(false);
   f.dialog.fire("click", { target: f.stage });
   assert.equal(f.dialog.open, false);
+});
+
+test("a focusable diagram supports keyboard panning without changing zoom", () => {
+  const f = fixture(), before = f.transform();
+  assert.equal(f.stage.tabIndex, 0);
+  const right = f.stage.fire("keydown", { key: "ArrowRight", stopPropagation() {} });
+  assert.ok(right.defaultPrevented);
+  assert.deepEqual(f.transform(), { x: before.x - 40, y: before.y, scale: before.scale });
+  f.stage.fire("keydown", { key: "ArrowDown", shiftKey: true, stopPropagation() {} });
+  assert.deepEqual(f.transform(), { x: before.x - 40, y: before.y - 160, scale: before.scale });
+  const panned = f.transform();
+  assert.equal(f.stage.fire("keydown", { key: "Tab" }).defaultPrevented, undefined);
+  assert.equal(f.stage.fire("keydown", { key: "ArrowLeft", ctrlKey: true }).defaultPrevented, undefined);
+  assert.deepEqual(f.transform(), panned);
+  f.control("zcs-diagram-fit").fire("click");
+  assert.deepEqual(f.transform(), before);
 });

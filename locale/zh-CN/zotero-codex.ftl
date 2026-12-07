@@ -49,6 +49,7 @@ zotero-codex-show-work-process-control =
 
 zotero-codex-composer-input =
     .placeholder = 做任何事
+    .aria-label = 消息
 zotero-codex-add-context =
     .title = 添加内容
     .aria-label = 添加内容
@@ -286,6 +287,8 @@ zotero-codex-diagram-zoom-out =
 zotero-codex-diagram-fit = 适应窗口
 zotero-codex-diagram-pan-hint =
     .title = 拖动平移 · 双指移动 · 捏合缩放
+    .aria-label = 图表画布
+zotero-codex-diagram-keyboard-hint = 方向键平移 · Shift + 方向键加大步长
 
 zotero-codex-preparing-context = 正在准备上下文…
 zotero-codex-response-time = 完成于 { $time }

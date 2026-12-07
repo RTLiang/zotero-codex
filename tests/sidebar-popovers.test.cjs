@@ -25,7 +25,14 @@ function mountedView() {
       return {
         ownerDocument: doc, localName: tag, children: [], dataset: {}, attributes: {}, hidden: false, value: "", listeners: new Map(),
         get childElementCount() { return this.children.length; },
-        style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} },
+        style: { setProperty() {} },
+        classList: {
+          values: new Set(),
+          add(value) { this.values.add(value); },
+          remove(value) { this.values.delete(value); },
+          contains(value) { return this.values.has(value); },
+          toggle(value, enabled) { if (enabled) this.values.add(value); else this.values.delete(value); },
+        },
         setAttribute(key, value) { this.attributes[key] = value; },
         getAttribute(key) { return this.attributes[key]; },
         removeAttribute(key) { delete this.attributes[key]; },
@@ -242,6 +249,100 @@ test("pressing outside dismisses the panel while pressing its controls keeps it 
   assert.equal(view.elements.permissionsCard.hidden, false);
   view.doc.dispatch("pointerdown", view.body);
   assert.equal(view.elements.permissionsCard.hidden, true);
+});
+
+test("Escape returns focus from each popover to its own trigger", () => {
+  const view = mountedView();
+  view.renderModelControls = () => {};
+  for (const [name, control, trigger] of [
+    ["permissions", view.elements.permissionInputs.approvalPolicy, view.elements.permissionsButton],
+    ["model", view.elements.modelChoice, view.elements.modelTrigger],
+    ["context", view.elements.imageOption, view.elements.contextAddButton],
+  ]) {
+    view.togglePopover(name);
+    control.focus();
+    const event = { key: "Escape", prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {} };
+    view.handlers.dismissKeydown(event);
+    assert.equal(event.prevented, true);
+    assert.ok(view.doc.activeElement === trigger, `${name} returns focus to its trigger`);
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  }
+});
+
+test("closing popovers after an outside press preserves the user's new focus", () => {
+  const view = mountedView();
+  view.togglePopover("permissions");
+  view.elements.input.focus();
+  view.doc.dispatch("pointerdown", view.elements.input);
+  view.closePopovers();
+  assert.equal(view.doc.activeElement, view.elements.input);
+});
+
+test("Escape closes a chat's context menu before its picker and restores the row", () => {
+  const view = mountedView();
+  const row = view.doc.createElement("button");
+  view.elements.threadList.append(row);
+  view.elements.threadPopover.hidden = false;
+  view.openThreadContextMenu("sample-chat", 100, 100, row);
+  view.handlers.dismissKeydown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.equal(view.elements.threadContextMenu.hidden, true);
+  assert.equal(view.elements.threadPopover.hidden, false);
+  assert.ok(view.doc.activeElement === row);
+  view.handlers.dismissKeydown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.equal(view.elements.threadPopover.hidden, true);
+  assert.ok(view.doc.activeElement === view.elements.threadButton);
+});
+
+test("permission names include their field and the current selected value", () => {
+  const view = mountedView();
+  const preferences = new Map();
+  view.manager.getPreference = key => preferences.get(key);
+  view.manager.setPreference = (key, value) => preferences.set(key, value);
+  view.manager.views = new Map([[1, view]]);
+  view.togglePopover("permissions");
+  const choice = view.elements.choices.sandbox;
+  const fieldLabel = choice.field.children[0];
+  assert.deepEqual(choice.button.getAttribute("aria-labelledby").split(" "), [fieldLabel.id, choice.text.id]);
+  assert.ok(choice.text.id);
+  assert.equal(choice.text.textContent, "Read only");
+  choice.button.click();
+  choice.options.children.find(option => option.dataset.value === "workspace-write").click();
+  assert.equal(choice.text.textContent, "Write in the working folder");
+});
+
+test("the model trigger describes its current model, effort and visible speed", () => {
+  const view = mountedView();
+  view.models = [{ model: "sample-model", displayName: "Sample model", supportedReasoningEfforts: ["low"], serviceTiers: [{ id: "priority" }] }];
+  view.applyModelSelection("sample-model", "low", "priority");
+  const { modelTrigger, modelTriggerName, modelTriggerEffort, modelTriggerSpeed } = view.elements;
+  assert.equal(modelTrigger.getAttribute("aria-describedby"), [modelTriggerName.id, modelTriggerEffort.id, modelTriggerSpeed.id].join(" "));
+  assert.ok(modelTriggerName.id);
+  view.applyModelSelection("sample-model", "low", "default");
+  assert.equal(modelTrigger.getAttribute("aria-describedby"), [modelTriggerName.id, modelTriggerEffort.id].join(" "));
+});
+
+test("AX presentation follows the host state and stops observing when destroyed", t => {
+  const original = global.Services;
+  t.after(() => { global.Services = original; });
+  const observers = new Set();
+  global.Services = {
+    appinfo: { accessibilityEnabled: false },
+    obs: {
+      addObserver(observer, topic) { assert.equal(topic, "a11y-init-or-shutdown"); observers.add(observer); },
+      removeObserver(observer, topic) { assert.equal(topic, "a11y-init-or-shutdown"); observers.delete(observer); },
+    },
+  };
+  const view = mountedView();
+  assert.equal(view.elements.root.classList.contains("zcs-ax"), false);
+  assert.equal(observers.size, 1);
+  for (const observer of observers) observer.observe(null, "a11y-init-or-shutdown", "1");
+  assert.equal(view.elements.root.classList.contains("zcs-ax"), true);
+  for (const observer of observers) observer.observe(null, "a11y-init-or-shutdown", "0");
+  assert.equal(view.elements.root.classList.contains("zcs-ax"), false);
+  view.pendingRequests = new Map();
+  view.hidePendingResponse = () => {};
+  view.destroy();
+  assert.equal(observers.size, 0);
 });
 
 test("a retargeted pointer inside the composed path does not dismiss the model panel", () => {
