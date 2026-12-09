@@ -8,8 +8,9 @@ const itemB = { libraryID: 1, id: 102, key: "B" };
 const imageA = { name: "a.png", dataURL: "data:image/png;base64,AA==" };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture() {
+function fixture(notifier) {
   let hooks;
+  const preferences = new Map();
   const client = {
     binaryPath: "/codex",
     subscribe: () => () => {},
@@ -20,6 +21,13 @@ function fixture() {
     ZoteroCodexModules: { Protocol: require("../content/protocol.js") },
     Zotero: {
       getMainWindows: () => [],
+      Notifier: notifier,
+      Items: {
+        getLibraryAndKeyFromID(id) {
+          const { libraryID, key } = id === itemA.id ? itemA : itemB;
+          return { libraryID, key };
+        },
+      },
       ItemPaneManager: { registerSection(callbacks) { hooks = callbacks; return "sidebar"; } },
       Reader: { registerEventListener() {} },
     },
@@ -31,7 +39,7 @@ function fixture() {
   // Keep the real lifecycle, context transitions, manager and draft operations.
   // Zotero's DOM and conversation services are unavailable in the Node runner.
   SidebarView.prototype.mount = function () {
-    this.elements = { input: { value: "" }, pathStatus: {} };
+    this.elements = { input: { value: "" } };
     this.errors = [];
   };
   SidebarView.prototype.destroy = function () { this.destroyed = true; };
@@ -47,7 +55,9 @@ function fixture() {
     "updateThreadHeader", "resizeComposer", "updateComposerState", "lockInitialShellHeight",
   ]) SidebarView.prototype[name] = function () {};
 
-  const manager = new SidebarManager({ client, getPreference: () => "" });
+  const manager = new SidebarManager({
+    client, getPreference: key => preferences.get(key) ?? "", setPreference: (key, value) => preferences.set(key, value),
+  });
   manager.init("test");
   const doc = {};
   const body = () => ({ ownerDocument: doc, isConnected: true });
@@ -65,6 +75,116 @@ function fixture() {
   }
   return { manager, hooks, client, body, render, select, open };
 }
+
+test("reader scroll memory is opt-in and survives rapid switches and reopening a PDF", () => {
+  let observer;
+  let paneChanged;
+  let paneResized;
+  let now = 0;
+  const { manager } = fixture({
+    registerObserver(callback) { observer = callback; return "scroll-observer"; },
+    unregisterObserver() { observer = null; },
+  });
+  const tabs = new Map([["a", itemA.id], ["b", itemB.id], ["a-reopened", itemA.id]]);
+  let reopenedSectionTop = 60;
+  const panels = new Map([...tabs.keys()].map(tabId => {
+    const scroller = {
+      clientHeight: 500, scrollHeight: 2000, scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }),
+      scrollTo({ top }) { this.scrollTop = top; },
+      children: [{
+        dataset: { pane: "codex-sidebar" },
+        getBoundingClientRect() {
+          const top = (tabId === "a-reopened" ? reopenedSectionTop : 100) - scroller.scrollTop;
+          return { top, bottom: top + 1400 };
+        },
+      }],
+    };
+    return [tabId, { dataset: { tabId }, tabType: "reader", querySelector: () => scroller }];
+  }));
+  const deck = {
+    selectedPanel: panels.get("a"), children: [panels.get("a"), panels.get("b")],
+    addEventListener() {}, removeEventListener() {},
+  };
+  const win = {
+    document: { getElementById: () => deck },
+    Zotero_Tabs: {
+      selectedID: "a",
+      _getTab: id => ({ tab: tabs.has(id) ? { type: "reader", data: { itemID: tabs.get(id) } } : null }),
+    },
+    MutationObserver: class {
+      constructor(callback) { paneChanged = callback; }
+      observe() {}
+      disconnect() {}
+    },
+    ResizeObserver: class {
+      constructor(callback) { paneResized = callback; }
+      observe() {}
+      disconnect() {}
+    },
+    performance: { now: () => now },
+    requestAnimationFrame(callback) { frames.add(callback); return callback; },
+    cancelAnimationFrame(callback) { frames.delete(callback); },
+  };
+  const frames = new Set();
+  const scroller = () => deck.selectedPanel.querySelector("#zotero-view-item");
+  function selectTab(tabId) {
+    win.Zotero_Tabs.selectedID = tabId;
+    observer?.notify("select", "tab", [tabId]);
+    deck.selectedPanel = panels.get(tabId);
+    scroller().scrollTop = 0;
+  }
+  function renderFrame() {
+    now += 350;
+    const callbacks = [...frames];
+    frames.clear();
+    for (const callback of callbacks) callback();
+  }
+  manager.addToWindow(win);
+  scroller().scrollTop = 680;
+  selectTab("b");
+  selectTab("a");
+  renderFrame();
+  assert.equal(scroller().scrollTop, 0);
+
+  manager.setRememberReaderSidebarScroll(true);
+  scroller().scrollTop = 680;
+  selectTab("b");
+  scroller().scrollTop = 240;
+  selectTab("a");
+  selectTab("b");
+  renderFrame();
+  assert.equal(scroller().scrollTop, 240);
+  selectTab("a");
+  renderFrame();
+  assert.equal(scroller().scrollTop, 680);
+
+  scroller().scrollTop = 540;
+  selectTab("b");
+  tabs.delete("a");
+  observer.notify("close", "tab", ["a"]);
+  renderFrame();
+  win.Zotero_Tabs.selectedID = "a-reopened";
+  observer.notify("select", "tab", ["a-reopened"]);
+  renderFrame();
+  deck.selectedPanel = panels.get("a-reopened");
+  deck.selectedPanel._isRendering = true;
+  paneChanged();
+  renderFrame();
+  assert.equal(scroller().scrollTop, 0);
+  deck.selectedPanel._isRendering = false;
+  renderFrame();
+  assert.equal(scroller().scrollTop, 500);
+  reopenedSectionTop = 80;
+  paneResized();
+  renderFrame();
+  assert.equal(scroller().scrollTop, 520);
+
+  selectTab("b");
+  manager.setRememberReaderSidebarScroll(false);
+  renderFrame();
+  assert.equal(scroller().scrollTop, 0);
+  manager.removeFromWindow(win);
+});
 
 test("runtime replacement renders the latest selected document", async () => {
   const f = fixture();

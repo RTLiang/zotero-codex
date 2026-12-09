@@ -13,12 +13,12 @@ function errorStatusView() {
   return Object.assign(Object.create(SidebarView.prototype), {
     statusRevision: 0,
     transientStatusTimer: null,
-    elements: { status: { dataset: {}, hidden: true }, statusText: {}, pathStatus: {} },
+    elements: { status: { dataset: {}, hidden: true }, statusText: {} },
     manager: { log() {} },
   });
 }
 
-test("PDF lookup errors disappear after one second and clear their settings text", t => {
+test("PDF lookup errors disappear after one second", t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const view = errorStatusView();
   view.showError(new Error("Missing figure"), { transient: true });
@@ -27,7 +27,6 @@ test("PDF lookup errors disappear after one second and clear their settings text
   t.mock.timers.tick(1);
   assert.equal(view.elements.status.hidden, true);
   assert.equal(view.elements.statusText.textContent, "");
-  assert.equal(view.elements.pathStatus.textContent, "");
 });
 
 test("an expired PDF error cannot clear a newer connection error", t => {
@@ -39,7 +38,6 @@ test("an expired PDF error cannot clear a newer connection error", t => {
   t.mock.timers.tick(1000);
   assert.equal(view.elements.status.hidden, false);
   assert.equal(view.elements.statusText.textContent, "Connection failed");
-  assert.equal(view.elements.pathStatus.textContent, "Connection failed");
 });
 
 test("delayed localization cannot restore an expired PDF error", async t => {
@@ -52,7 +50,7 @@ test("delayed localization cannot restore an expired PDF error", async t => {
   translate("Translated missing figure");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(view.elements.status.hidden, true);
-  assert.equal(view.elements.pathStatus.textContent, "");
+  assert.equal(view.elements.statusText.textContent, "");
 });
 
 test("same-item links use explicit PDF locations and otherwise keep their web target", () => {
@@ -482,7 +480,7 @@ test("a valid page jump leaves a PDF error visible until its one-second expiry",
     t.mock.timers.tick(1);
     assert.equal(view.elements.status.hidden, true);
     assert.equal(view.transientStatusTimer, null);
-    assert.equal(view.elements.pathStatus.textContent, "");
+    assert.equal(view.elements.statusText.textContent, "");
   });
 });
 

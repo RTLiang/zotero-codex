@@ -50,14 +50,27 @@ test("settings save follows background activity and recovers after requests end 
   vm.runInNewContext(fs.readFileSync(require.resolve("../content/localization.js"), "utf8"), context);
   vm.runInNewContext(fs.readFileSync(require.resolve("../content/preferences.js"), "utf8"), context);
   let busy = true;
+  const toggles = new Map([["showWorkProcess", true]]);
   const api = {
     models: { read: () => "", catalog: () => [], save() {}, refresh: async () => [] },
     read: () => ({ proxyMode: "inherit" }), busy: () => busy,
     language: () => "auto", setLanguage() {},
+    readInterfaceToggle: key => toggles.get(key) ?? false,
+    saveInterfaceToggle: (key, value) => toggles.set(key, value),
     subscribe(fn) { listener = fn; return () => { unsubscribed = true; }; },
     apply: async () => ({ authenticated: true }),
   };
   context.ZoteroCodexModules.Preferences.mount(root, api);
+  const readerScroll = nodes.find(node => node.id === "codex-setting-rememberReaderSidebarScroll");
+  const workProcess = nodes.find(node => node.id === "codex-setting-showWorkProcess");
+  assert.equal(readerScroll.checked, false);
+  assert.equal(workProcess.checked, true);
+  readerScroll.checked = true;
+  readerScroll.events.change();
+  workProcess.checked = false;
+  workProcess.events.change();
+  assert.equal(toggles.get("rememberReaderSidebarScroll"), true);
+  assert.equal(toggles.get("showWorkProcess"), false);
   const mode = nodes.find(node => node.id === "codex-setting-proxyMode");
   const manual = nodes.find(node => node.id === "codex-manual-proxy");
   const url = nodes.find(node => node.id === "codex-setting-proxyURL");

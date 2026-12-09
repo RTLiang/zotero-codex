@@ -103,6 +103,11 @@ var ZoteroCodexPlugin: ZoteroCodexPluginObject = {
         read: () => modules.RuntimeSettings!.read(name => this.getPreference(name)),
         language: () => modules.Localization!.selected(),
         setLanguage: (value) => this.sidebar!.setLanguage(value),
+        readInterfaceToggle: (key) => this.getPreference(key) === true,
+        saveInterfaceToggle: (key, enabled) => {
+          if (key === "rememberReaderSidebarScroll") this.sidebar!.setRememberReaderSidebarScroll(enabled);
+          else this.sidebar!.setShowWorkProcess(enabled);
+        },
         busy: () => this.applyingSettings || this.runtimeBusy(),
         subscribe: (listener) => this.client!.subscribe(listener),
         defaults: () => ({

@@ -36,11 +36,15 @@ interface ModelPreferencesControls {
   update(models: NormalizedModel[]): void;
 }
 
+type InterfaceToggle = "rememberReaderSidebarScroll" | "showWorkProcess";
+
 interface PreferencesApi {
   models: ModelPreferencesApi;
   read(): RuntimeSettingsValues;
   language(): string;
   setLanguage(value: string): void;
+  readInterfaceToggle(key: InterfaceToggle): boolean;
+  saveInterfaceToggle(key: InterfaceToggle, enabled: boolean): void;
   busy(): boolean;
   subscribe(listener: () => void): () => void;
   defaults(): Record<string, string>;
@@ -76,6 +80,8 @@ interface SidebarInstance {
   views: Map<unknown, SidebarViewState>;
   init(id: string): void;
   setLanguage(value: string): void;
+  setRememberReaderSidebarScroll(enabled: boolean): void;
+  setShowWorkProcess(visible: boolean): void;
   detachRuntimeViews(): void;
   restoreRuntimeViews(): void;
   addToWindow(window: Window): void;

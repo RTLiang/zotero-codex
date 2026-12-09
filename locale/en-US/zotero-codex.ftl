@@ -42,10 +42,10 @@ zotero-codex-language = Language
 zotero-codex-language-auto = Follow Zotero
 zotero-codex-language-english = English
 zotero-codex-language-chinese = 简体中文
+zotero-codex-remember-reader-sidebar-scroll = Remember reader sidebar position
+zotero-codex-remember-reader-sidebar-scroll-description = Restore the right sidebar’s scroll position when you switch back or reopen an article.
 zotero-codex-show-work-process = Show activity details
 zotero-codex-show-work-process-description = Show tool use, file changes, and reasoning summaries when available.
-zotero-codex-show-work-process-control =
-    .aria-label = Show activity details
 
 zotero-codex-composer-input =
     .placeholder = Ask anything

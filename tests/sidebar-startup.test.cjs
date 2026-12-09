@@ -28,7 +28,7 @@ function startupView({ connection = Promise.resolve(), catalog = Promise.resolve
       connect: () => { calls.push("connect"); return connection; },
       listThreads: () => { calls.push("history"); return catalog; },
     },
-    elements: { pathStatus: { textContent: "", removeAttribute() {} } },
+    elements: {},
     setStatus() {}, renderThreadPicker() {}, updateThreadHeader() {},
     showError(error) { throw error; },
     refreshModels: async () => { calls.push("models"); },

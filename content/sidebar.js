@@ -23,6 +23,7 @@
   const MAX_PDF_TEXT_ENTRIES = 8;
   const MAX_PDF_TEXT_BYTES = 64 * 1024 * 1024;
   const THREAD_LIST_BATCH_SIZE = 40;
+  const READER_PANE_RENDER_TIMEOUT = 1500;
   const SLASH_COMMANDS = [
     { name: "skills", descriptionID: "zotero-codex-command-skills", description: "Choose a skill" },
     { name: "approvals", descriptionID: "zotero-codex-command-approvals", description: "Adjust approvals and access" },
@@ -43,6 +44,147 @@
     const height = Math.round(Number(value));
     if (!Number.isFinite(height) || height <= 0) return 0;
     return Math.max(MIN_SHELL_HEIGHT, Math.min(MAX_SHELL_HEIGHT, height));
+  }
+
+  function rememberReaderSidebarScroll(win, manager) {
+    const notifier = global.Zotero.Notifier;
+    const contextPane = () => win.document.getElementById("zotero-context-pane");
+    const deck = () => win.document.getElementById("zotero-context-pane-item-deck");
+    const selectedPane = () => deck()?.selectedPanel;
+    const viewport = pane => pane?.querySelector("#zotero-view-item");
+    const observer = new win.MutationObserver(queueRestore);
+    const resizeObserver = new win.ResizeObserver(queueRestore);
+    const interactionEvents = ["pointerdown", "wheel", "keydown"];
+    let pending = null;
+    let frame = null;
+
+    function preferenceForTab(tabID) {
+      const tab = win.Zotero_Tabs?._getTab(tabID)?.tab;
+      if (!tab?.type.startsWith("reader")) return null;
+      const { libraryID, key } = global.Zotero.Items.getLibraryAndKeyFromID(tab.data.itemID);
+      return key ? `readerSidebarScroll.${libraryID}.${key}` : null;
+    }
+
+    function savePosition(pane) {
+      const tabID = pane?.dataset.tabId;
+      if (!tabID || (tabID === pending?.tabID && !pending.applied) || pane.tabType !== "reader") return;
+      const scroller = viewport(pane);
+      if (!scroller?.clientHeight) return;
+      const key = preferenceForTab(tabID);
+      if (!key) return;
+      const top = Math.max(0, scroller.scrollTop);
+      const viewportTop = scroller.getBoundingClientRect().top;
+      const section = top > 0 && Array.from(scroller.children).find(child =>
+        child.dataset.pane && !child.hidden && child.getBoundingClientRect().bottom > viewportTop);
+      const value = JSON.stringify(section
+        ? { top, section: section.dataset.pane, offset: section.getBoundingClientRect().top - viewportTop }
+        : { top });
+      if (manager.getPreference(key) !== value) manager.setPreference(key, value);
+    }
+
+    function cancelRestore() {
+      observer.disconnect();
+      resizeObserver.disconnect();
+      for (const event of interactionEvents) pending?.context?.removeEventListener(event, cancelRestore, true);
+      if (frame !== null) win.cancelAnimationFrame(frame);
+      frame = null;
+      pending = null;
+    }
+
+    function queueRestore() {
+      if (!pending || frame !== null) return;
+      frame = win.requestAnimationFrame(() => {
+        frame = null;
+        const pane = selectedPane();
+        if (win.Zotero_Tabs.selectedID !== pending.tabID || pane?.dataset.tabId !== pending.tabID) return;
+        const now = win.performance.now();
+        if (!pending.applied && pane._isRendering && now < pending.renderDeadline) {
+          queueRestore();
+          return;
+        }
+        const scroller = viewport(pane);
+        if (!scroller?.clientHeight) return;
+        const { position } = pending;
+        const section = position.section && Array.from(scroller.children).find(child =>
+          child.dataset.pane === position.section && !child.hidden);
+        // A newly rendered pane can lay out its sections at different offsets.
+        const target = section && Number.isFinite(position.offset)
+          ? scroller.scrollTop + section.getBoundingClientRect().top
+            - scroller.getBoundingClientRect().top - position.offset
+          : position.top;
+        const top = Math.max(0, Math.min(target, scroller.scrollHeight - 1));
+        // Zotero can extend the scroll range when jumping to a section near the bottom.
+        if (top + scroller.clientHeight > scroller.scrollHeight) {
+          pane._minScrollHeight = top + scroller.clientHeight;
+        }
+        if (Math.abs(scroller.scrollTop - top) > 0.5) scroller.scrollTo({ top, behavior: "instant" });
+        if (!position.section) {
+          cancelRestore();
+        } else if (!pending.applied) {
+          // Keep the restored section in place as Zotero finishes lazy layout.
+          for (const child of scroller.children) resizeObserver.observe(child);
+          pending.applied = true;
+        }
+      });
+    }
+
+    function restorePosition(tabID) {
+      cancelRestore();
+      const key = preferenceForTab(tabID);
+      const saved = key && manager.getPreference(key);
+      if (typeof saved !== "string" || !saved) return;
+      let position;
+      try { position = JSON.parse(saved); }
+      catch { return; }
+      if (typeof position === "number") position = { top: position };
+      if (!Number.isFinite(position?.top) || position.top < 0) return;
+      const context = contextPane();
+      pending = {
+        tabID, position, context, applied: false,
+        renderDeadline: win.performance.now() + READER_PANE_RENDER_TIMEOUT,
+      };
+      // A reopened reader may create and show its pane after the first frame.
+      if (context) {
+        for (const event of interactionEvents) context.addEventListener(event, cancelRestore, true);
+        observer.observe(context, {
+          childList: true, subtree: true, attributes: true,
+          attributeFilter: ["class", "collapsed", "selectedIndex"],
+        });
+      }
+      queueRestore();
+    }
+
+    // Capture before Zotero's context pane observer (priority 20) runs.
+    const observerID = notifier.registerObserver({
+      notify(action, _type, ids) {
+        const selectedID = win.Zotero_Tabs?.selectedID;
+        const pane = selectedPane();
+        if (action === "close") {
+          if (ids.includes(pending?.tabID)) cancelRestore();
+          if (pane?.dataset.tabId === selectedID && selectedID && (!pending || pending.applied)) {
+            savePosition(pane);
+            restorePosition(selectedID);
+          }
+          return;
+        }
+        if (action !== "select" && action !== "load") return;
+        const [tabID] = ids;
+        if (selectedID !== tabID) return;
+        if (action === "load" && pending?.tabID === tabID) {
+          queueRestore();
+          return;
+        }
+        if (action === "select" ? pane?.dataset.tabId !== tabID : pane?.dataset.tabId === tabID) {
+          savePosition(pane);
+        }
+        restorePosition(tabID);
+      },
+    }, ["tab"], "codexSidebarScroll", 10);
+
+    return () => {
+      notifier.unregisterObserver(observerID);
+      cancelRestore();
+    };
   }
 
   function create(doc, tag, className = "", text = null) {
@@ -753,7 +895,6 @@
       this.skillsLoadSerial = 0;
       this.commandMatches = [];
       this.commandIndex = 0;
-      this.activePage = "chat";
       this.selectedModel = "";
       this.selectedEffort = "";
       this.selectedServiceTier = "default";
@@ -795,8 +936,6 @@
       root.setAttribute("aria-label", "Codex");
 
       const topbar = create(doc, "header", "zcs-topbar");
-      const connectionState = createL10n(doc, "span", "zcs-connection-state", "zotero-codex-offline", "Not connected");
-      connectionState.setAttribute("role", "status");
       const headerNewButton = createL10n(doc, "button", "zcs-icon-button", "zotero-codex-new-chat-button", null);
       headerNewButton.type = "button";
       headerNewButton.setAttribute("aria-label", "New chat");
@@ -818,14 +957,7 @@
         "New chat",
       );
       threadButton.append(threadTitle, createUIIcon(doc, "chevron"));
-      const moreButton = create(doc, "button", "zcs-icon-button zcs-more-button", "•••");
-      moreButton.type = "button";
-      moreButton.setAttribute("aria-haspopup", "dialog");
-      moreButton.setAttribute("aria-expanded", "false");
-      moreButton.title = "Settings";
-      moreButton.setAttribute("aria-label", "Settings");
-      setL10n(moreButton, "zotero-codex-settings-button");
-      topbar.append(headerNewButton, threadButton, moreButton);
+      topbar.append(headerNewButton, threadButton);
 
       const threadPopover = create(doc, "section", "zcs-popover zcs-thread-popover");
       threadPopover.id = `${pagePrefix}-threads`;
@@ -881,157 +1013,6 @@
       refreshButton.append(createUIIcon(doc, "refresh"));
       threadPageHeader.append(refreshButton);
 
-      const settingsView = create(doc, "section", "zcs-page zcs-settings-view");
-      settingsView.id = `${pagePrefix}-settings`;
-      settingsView.hidden = true;
-      settingsView.tabIndex = -1;
-      settingsView.setAttribute("aria-label", "Codex settings");
-      setL10n(settingsView, "zotero-codex-settings-view");
-      const settingsHeader = create(doc, "header", "zcs-settings-header");
-      const settingsBackButton = create(doc, "button", "zcs-settings-back");
-      settingsBackButton.type = "button";
-      settingsBackButton.append(createUIIcon(doc, "back"));
-      settingsBackButton.title = "Back to chat";
-      settingsBackButton.setAttribute("aria-label", "Back to chat");
-      setL10n(settingsBackButton, "zotero-codex-back-to-chat");
-      settingsHeader.append(
-        settingsBackButton,
-        createL10n(doc, "div", "zcs-settings-title", "zotero-codex-settings", "Settings"),
-        create(doc, "span", "zcs-settings-header-spacer"),
-      );
-      const settingsContent = create(doc, "div", "zcs-settings-content");
-      settingsContent.append(createL10n(doc, "div", "zcs-settings-section-title",
-        "zotero-codex-interface-settings", "Interface"));
-      const languageCard = create(doc, "div", "zcs-language-card");
-      const languageLabel = createL10n(doc, "label", "zcs-setting-label",
-        "zotero-codex-language", "Language");
-      const languageSelect = create(doc, "select", "zcs-language-select");
-      languageSelect.id = `${pagePrefix}-language`;
-      languageLabel.htmlFor = languageSelect.id;
-      for (const [value, id, fallback] of [
-        ["auto", "zotero-codex-language-auto", "Follow Zotero"],
-        ["en-US", "zotero-codex-language-english", "English"],
-        ["zh-CN", "zotero-codex-language-chinese", "简体中文"],
-      ]) {
-        const option = createL10n(doc, "option", "", id, fallback);
-        option.value = value;
-        languageSelect.append(option);
-      }
-      languageSelect.value = modules.Localization.selected();
-      languageCard.append(languageLabel, languageSelect);
-      settingsContent.append(languageCard);
-      settingsContent.append(createL10n(doc, "div", "zcs-settings-section-title zcs-settings-section-spaced",
-        "zotero-codex-models-heading", "Models"));
-      const modelSettingsCard = create(doc, "div", "zcs-model-settings-card");
-      modelSettingsCard.id = `${pagePrefix}-model-settings`;
-      const modelSettings = modules.Preferences.mountModels(modelSettingsCard, this.manager.modelSettings());
-      settingsContent.append(modelSettingsCard);
-      settingsContent.append(createL10n(
-        doc,
-        "div",
-        "zcs-settings-section-title zcs-settings-section-spaced",
-        "zotero-codex-local-codex",
-        "Codex connection",
-      ));
-      const connectionCard = create(doc, "div", "zcs-connection-card");
-      const connectionTop = create(doc, "div", "zcs-connection-top");
-      const connectionIcon = create(doc, "span", "zcs-connection-icon", "C");
-      const connectionCopy = create(doc, "div", "zcs-connection-copy");
-      const connectionTitle = create(doc, "div", "zcs-connection-title", "Codex CLI");
-      const isolatedStorage = Boolean(this.manager.getPreference("codexHome"));
-      const connectionSubtitle = createL10n(
-        doc,
-        "div",
-        "zcs-connection-subtitle",
-        isolatedStorage ? "zotero-codex-cli-subtitle-isolated" : "zotero-codex-cli-subtitle",
-        isolatedStorage ? "Uses a dedicated Codex storage directory." : "Uses the same sign-in and conversations as other Codex apps on this computer.",
-      );
-      connectionCopy.append(connectionTitle, connectionSubtitle);
-      connectionTop.append(connectionIcon, connectionCopy, connectionState);
-      const pathLabel = create(doc, "label", "zcs-setting-label");
-      pathLabel.append(createL10n(doc, "span", "", "zotero-codex-cli-path", "Codex executable path"));
-      const pathInput = create(doc, "input", "zcs-path-input");
-      pathInput.type = "text";
-      pathInput.placeholder = "Find automatically";
-      setL10n(pathInput, "zotero-codex-cli-path-input");
-      pathInput.value = String(this.manager.getPreference("codexPath") || "");
-      pathLabel.append(pathInput);
-      const pathStatus = createL10n(
-        doc,
-        "div",
-        "zcs-path-status",
-        "zotero-codex-cli-path-help",
-        "Leave blank and Zotero will look for Codex automatically.",
-      );
-      const settingsActions = create(doc, "div", "zcs-settings-actions");
-      const autoPathButton = createL10n(
-        doc,
-        "button",
-        "zcs-secondary-button",
-        "zotero-codex-use-auto-detect",
-        "Use auto-detect",
-      );
-      autoPathButton.type = "button";
-      const reconnectButton = createL10n(
-        doc,
-        "button",
-        "zcs-primary-button",
-        "zotero-codex-save-reconnect",
-        "Save and reconnect",
-      );
-      reconnectButton.type = "button";
-      settingsActions.append(autoPathButton, reconnectButton);
-      const runtimeSettingsButton = createL10n(doc, "button", "zcs-settings-navigation",
-        "zotero-codex-runtime-settings", "Proxy and storage");
-      runtimeSettingsButton.type = "button";
-      connectionCard.append(connectionTop, pathLabel, pathStatus, settingsActions, runtimeSettingsButton);
-      const sharingNote = create(doc, "div", "zcs-settings-note");
-      sharingNote.append(
-        createL10n(doc, "div", "zcs-settings-note-title",
-          isolatedStorage ? "zotero-codex-task-isolation" : "zotero-codex-task-sharing",
-          isolatedStorage ? "Dedicated conversations" : "Shared conversations"),
-        createL10n(
-          doc,
-          "div",
-          "zcs-settings-note-copy",
-          isolatedStorage ? "zotero-codex-task-isolation-copy" : "zotero-codex-task-sharing-copy",
-          isolatedStorage ? "These conversations live in the selected Codex storage directory. Other Codex apps must use that directory to see them." : "Conversations you open or start here are also available in Codex Desktop, the command line, and the browser sidebar on this computer.",
-        ),
-      );
-      const chatSectionTitle = createL10n(
-        doc,
-        "div",
-        "zcs-settings-section-title zcs-settings-section-spaced",
-        "zotero-codex-chat-settings",
-        "Chat",
-      );
-      const chatSettingsCard = create(doc, "div", "zcs-settings-toggle-card");
-      const workProcessLabel = create(doc, "label", "zcs-settings-toggle-row");
-      const workProcessCopy = create(doc, "span", "zcs-settings-toggle-copy");
-      workProcessCopy.append(
-        createL10n(
-          doc,
-          "span",
-          "zcs-settings-toggle-title",
-          "zotero-codex-show-work-process",
-          "Show activity details",
-        ),
-        createL10n(
-          doc,
-          "span",
-          "zcs-settings-toggle-description",
-          "zotero-codex-show-work-process-description",
-          "Show tool use, file changes, and reasoning summaries when available.",
-        ),
-      );
-      const showWorkProcessToggle = create(doc, "input", "zcs-switch-input");
-      showWorkProcessToggle.type = "checkbox";
-      showWorkProcessToggle.setAttribute("role", "switch");
-      setL10n(showWorkProcessToggle, "zotero-codex-show-work-process-control");
-      const workProcessSwitch = create(doc, "span", "zcs-switch");
-      workProcessSwitch.setAttribute("aria-hidden", "true");
-      workProcessLabel.append(workProcessCopy, showWorkProcessToggle, workProcessSwitch);
-      chatSettingsCard.append(workProcessLabel);
       const permissionsCard = create(doc, "section", "zcs-popover zcs-permissions-card");
       permissionsCard.hidden = true;
       permissionsCard.setAttribute("role", "dialog");
@@ -1072,14 +1053,6 @@
         doc, "p", "zcs-permission-hint", "zotero-codex-permissions-hint",
         "Applies to the next reply. Full access allows file changes and network access. Never ask blocks actions requiring approval.",
       ));
-      settingsContent.append(
-        connectionCard,
-        sharingNote,
-        chatSectionTitle,
-        chatSettingsCard,
-      );
-      settingsView.append(settingsHeader, settingsContent);
-
       const transcript = create(doc, "div", "zcs-transcript");
       transcript.setAttribute("role", "log");
       transcript.setAttribute("aria-live", "polite");
@@ -1245,7 +1218,7 @@
       const waitingArea = create(doc, "div", "zcs-waiting-area");
       waitingArea.hidden = true;
       chatView.append(transcript, requestArea, waitingArea, composer, quickControls);
-      workspace.append(chatView, settingsView);
+      workspace.append(chatView);
       root.append(
         resizeHandles[0],
         topbar,
@@ -1261,17 +1234,13 @@
       this.body.append(root);
       this.elements = {
         root,
-        topbar,
-        chatView,
         waitingArea,
-        connectionState,
         headerNewButton,
         permissionsButton,
         permissionLabel,
         permissionsCard,
         threadButton,
         threadTitle,
-        moreButton,
         threadPopover,
         threadContextMenu,
         archiveThreadButton,
@@ -1281,9 +1250,6 @@
         paperOnlyFilter,
         paperOnlyCheckbox,
         threadList,
-        settingsView,
-        settingsBackButton,
-        runtimeSettingsButton,
         refreshButton,
         status,
         statusText,
@@ -1317,16 +1283,6 @@
         speedChoiceText,
         speedOptions,
         sendButton,
-        pathInput,
-        pathStatus,
-        autoPathButton,
-        connectionCard,
-        connectionTitle,
-        connectionSubtitle,
-        reconnectButton,
-        languageSelect,
-        modelSettings,
-        showWorkProcessToggle,
         permissionInputs,
         permissionChoices,
         choices,
@@ -1342,14 +1298,12 @@
         permissionSettings: () => {
           this.togglePopover("permissions");
         },
-        openRuntimeSettings: () => global.Zotero.getMainWindow().ZoteroPane.openPreferences("zotero-codex-settings"),
         toggleThreads: () => this.togglePopover("threads"),
         threadHeaderContextMenu: (event) => {
           if (!this.threadID) return;
           event.preventDefault();
           this.openThreadContextMenu(this.threadID, event.clientX, event.clientY, threadButton);
         },
-        toggleSettings: () => this.openSettings(),
         toggleContextMenu: () => this.togglePopover("context"),
         toggleModelMenu: () => this.togglePopover("model"),
         choiceToggle: (event) => this.toggleChoiceOptions(event.currentTarget.parentNode.dataset.choice),
@@ -1366,11 +1320,6 @@
         refresh: () => {
           this.closePopovers();
           void this.refreshThreads({ reloadCurrent: true });
-        },
-        closeSettings: () => this.closeSettings(),
-        useAutoPath: () => {
-          pathInput.value = "";
-          pathInput.focus();
         },
         searchThreads: () => {
           this.threadListLimit = THREAD_LIST_BATCH_SIZE;
@@ -1431,11 +1380,6 @@
           void this.addImageFiles(files);
         },
         sendOrStop: () => this.running ? void this.stop() : void this.send(),
-        reconnect: () => void this.reconnect(),
-        toggleWorkProcess: () => {
-          this.manager.setShowWorkProcess(showWorkProcessToggle.checked);
-        },
-        changeLanguage: () => this.manager.setLanguage(languageSelect.value),
         resizeStart: (event) => this.startShellResize(event),
         resizeMove: (event) => this.moveShellResize(event),
         resizeEnd: (event) => this.finishShellResize(event),
@@ -1459,7 +1403,7 @@
         dismissKeydown: (event) => {
           if (event.key !== "Escape") return;
           if (!root.contains(this.doc.activeElement)) return;
-          if (this.elements.settingsView.hidden && [this.elements.threadContextMenu, this.elements.threadPopover,
+          if ([this.elements.threadContextMenu, this.elements.threadPopover,
             this.elements.contextPopover, this.elements.modelPopover, this.elements.permissionsCard].every(panel => panel.hidden)) return;
           event.preventDefault();
           event.stopPropagation();
@@ -1469,7 +1413,6 @@
             this.threadContextMenuOpener?.focus();
             this.threadContextMenuOpener = null;
           }
-          else if (!this.elements.settingsView.hidden) this.closeSettings();
           else this.closePopovers("", { restoreFocus: true });
         },
       };
@@ -1477,7 +1420,6 @@
       headerNewButton.addEventListener("click", this.handlers.newTask);
       permissionsButton.addEventListener("click", this.handlers.permissionSettings);
       threadButton.addEventListener("contextmenu", this.handlers.threadHeaderContextMenu);
-      moreButton.addEventListener("click", this.handlers.toggleSettings);
       contextAddButton.addEventListener("click", this.handlers.toggleContextMenu);
       modelTrigger.addEventListener("click", this.handlers.toggleModelMenu);
       for (const choice of Object.values(choices)) {
@@ -1488,9 +1430,6 @@
       newThreadButton.addEventListener("click", this.handlers.newTask);
       paperOnlyCheckbox.addEventListener("change", this.handlers.togglePaperOnly);
       refreshButton.addEventListener("click", this.handlers.refresh);
-      runtimeSettingsButton.addEventListener("click", this.handlers.openRuntimeSettings);
-      settingsBackButton.addEventListener("click", this.handlers.closeSettings);
-      autoPathButton.addEventListener("click", this.handlers.useAutoPath);
       threadSearch.addEventListener("input", this.handlers.searchThreads);
       threadList.addEventListener("scroll", this.handlers.loadMoreThreads);
       archiveThreadButton.addEventListener("click", this.handlers.archiveThread);
@@ -1498,9 +1437,6 @@
       imageOption.addEventListener("click", this.handlers.chooseImages);
       generateImageOption.addEventListener("click", this.handlers.chooseImageGeneration);
       sendButton.addEventListener("click", this.handlers.sendOrStop);
-      reconnectButton.addEventListener("click", this.handlers.reconnect);
-      showWorkProcessToggle.addEventListener("change", this.handlers.toggleWorkProcess);
-      languageSelect.addEventListener("change", this.handlers.changeLanguage);
       networkAccess.addEventListener("change", this.handlers.permissionChange);
       for (const handle of resizeHandles) {
         handle.addEventListener("pointerdown", this.handlers.resizeStart);
@@ -1613,35 +1549,10 @@
       this.persistShellHeight(current + direction * SHELL_HEIGHT_STEP);
     }
 
-    showPage(page, { focus = true } = {}) {
-      if (!this.elements.chatView || !this.elements.settingsView) return;
-      this.closePopovers();
-      this.activePage = page === "chat" ? "chat" : "settings";
-      this.elements.root.dataset.page = this.activePage;
-      this.elements.chatView.hidden = this.activePage !== "chat";
-      this.elements.settingsView.hidden = this.activePage !== "settings";
-      this.elements.topbar.hidden = this.activePage !== "chat";
-      this.elements.moreButton.setAttribute("aria-expanded", String(this.activePage === "settings"));
-      if (this.activePage === "chat" && focus) this.elements.input.focus();
-    }
-
-    openSettings() {
-      this.showPage("settings", { focus: false });
-      this.elements.modelSettings.update(this.manager.modelCatalog || []);
-      this.elements.pathInput.value = String(this.manager.getPreference("codexPath") || "");
-      this.applyWorkProcessPreference();
-      this.elements.settingsView.focus({ preventScroll: true });
-    }
-
     applyWorkProcessPreference() {
       if (!this.elements) return;
       const visible = this.manager.isWorkProcessVisible();
       this.elements.root.classList.toggle("zcs-show-work-process", visible);
-      this.elements.showWorkProcessToggle.checked = visible;
-    }
-
-    closeSettings() {
-      this.showPage("chat");
     }
 
     closePopovers(except = "", { restoreFocus = false } = {}) {
@@ -1712,7 +1623,6 @@
         this.elements.permissionsCard,
         this.elements.permissionsButton,
         this.elements.threadButton,
-        this.elements.moreButton,
         this.elements.contextAddButton,
         this.elements.modelTrigger,
         this.elements.commandMenu,
@@ -1997,7 +1907,6 @@
 
     setModels(models) {
       this.models = models;
-      this.elements?.modelSettings?.update(models);
       const requestedModel = this.selectedModel
         || this.thread?.model
         || String(this.manager.getPreference("model") || "");
@@ -2244,7 +2153,7 @@
 
     isThreadVisible(threadID) {
       return !this.destroyed && this.threadID === threadID && !this.doc.hidden
-        && !this.elements.chatView?.hidden && this.doc.hasFocus() && Boolean(this.body.getClientRects().length);
+        && this.doc.hasFocus() && Boolean(this.body.getClientRects().length);
     }
 
     async loadCurrentItem(epoch) {
@@ -2274,12 +2183,6 @@
         this.setStatus("busy", "");
         const [, context] = await Promise.all([this.client.connect(), this.refreshContext()]);
         if (this.destroyed) return;
-        if (this.client.binaryPath) setPlainText(this.elements.pathStatus, this.client.binaryPath);
-        else setLocalizedText(
-          this.elements.pathStatus,
-          "zotero-codex-auto-detected",
-          "Connected using auto-detect.",
-        );
         this.initialized = true;
         const restoreConversation = async () => {
           if (context && this.isCurrentContext(epoch, context)) {
@@ -3197,7 +3100,7 @@
     }
 
     async selectThread(threadID, { bind = true, quiet = false, preserveScroll = false } = {}) {
-      if (!quiet) this.showPage?.("chat", { focus: false });
+      if (!quiet) this.closePopovers?.();
       if (!threadID || this.destroyed || this.manager.reconfiguring || this.creatingTask) return false;
       const preparation = this.manager.preparationFor?.(this);
       if (preparation && (!quiet || (preparation.view === this && preparation.epoch === this.contextEpoch))) return quiet;
@@ -3285,28 +3188,18 @@
       this.elements.status.dataset.state = state;
       this.elements.statusText.textContent = text;
       this.elements.status.hidden = state !== "error";
-      if (this.elements.connectionState) {
-        const connected = Boolean(this.client.process);
-        const busy = connected && this.running;
-        this.elements.connectionState.dataset.state = state === "error" ? "error" : busy ? "busy" : connected ? "ready" : "idle";
-        setLocalizedText(this.elements.connectionState,
-          busy ? "zotero-codex-chat-running" : connected ? "zotero-codex-online" : "zotero-codex-offline",
-          busy ? "Replying…" : connected ? "Connected" : "Not connected");
-      }
       return revision;
     }
 
     clearTransientStatus() {
       if (this.transientStatusTimer == null) return;
       this.setStatus("ready", "");
-      setPlainText(this.elements.pathStatus, "");
     }
 
     showError(error, { transient = false } = {}) {
       const message = ClientTools.publicError(error);
       const display = (text) => {
         const revision = this.setStatus("error", text);
-        setPlainText(this.elements.pathStatus, text);
         if (transient) {
           this.transientStatusTimer = global.setTimeout(() => {
             if (!this.destroyed && revision === this.statusRevision) this.clearTransientStatus();
@@ -3979,7 +3872,6 @@
 
     resetConversation({ clearBinding = false, focus = true, force = false } = {}) {
       if (!force && (this.creatingTask || this.manager.preparationFor?.(this))) return;
-      this.showPage?.("chat", { focus: false });
       this.closeImagePreview?.();
       this.loadSerial++;
       this.threadRefreshSerial++;
@@ -4277,7 +4169,6 @@
       this.elements.imageOption.disabled = running || this.contextTransitioning;
       this.elements.generateImageOption.disabled = running || this.contextTransitioning;
       this.elements.imageInput.disabled = running || this.contextTransitioning;
-      this.elements.reconnectButton.disabled = this.manager.runningTurns.size > 0 || this.manager.preparations.size > 0;
       this.updateComposerState();
       if (running) this.setStatus("busy", statusText);
       else this.setStatus("ready", this.connectionLabel());
@@ -4297,37 +4188,10 @@
       }
     }
 
-    async reconnect() {
-      if (this.destroyed || this.manager.reconfiguring || this.manager.runningTurns.size || this.manager.preparations.size) return;
-      const path = this.elements.pathInput.value.trim();
-      this.manager.setPreference("codexPath", path);
-      this.setStatus("busy", "");
-      try {
-        await this.client.reconnect();
-        if (this.client.binaryPath) setPlainText(this.elements.pathStatus, this.client.binaryPath);
-        else setLocalizedText(
-          this.elements.pathStatus,
-          "zotero-codex-auto-detected",
-          "Connected using auto-detect.",
-        );
-        await this.refreshModels();
-        await this.refreshThreads({ reloadCurrent: true });
-      }
-      catch (error) {
-        this.showError(error);
-      }
-    }
-
     _handleClientEvent(event) {
       if (this.destroyed) return;
       if (event.type === "connected") {
         this.setStatus("ready", "");
-        if (event.binaryPath) setPlainText(this.elements.pathStatus, event.binaryPath);
-        else setLocalizedText(
-          this.elements.pathStatus,
-          "zotero-codex-auto-detected",
-          "Connected using auto-detect.",
-        );
         return;
       }
       if (event.type === "disconnected") {
@@ -4606,7 +4470,6 @@
       e.headerNewButton.removeEventListener("click", this.handlers.newTask);
       e.permissionsButton.removeEventListener("click", this.handlers.permissionSettings);
       e.threadButton.removeEventListener("contextmenu", this.handlers.threadHeaderContextMenu);
-      e.moreButton.removeEventListener("click", this.handlers.toggleSettings);
       e.contextAddButton.removeEventListener("click", this.handlers.toggleContextMenu);
       e.modelTrigger.removeEventListener("click", this.handlers.toggleModelMenu);
       for (const choice of Object.values(e.choices)) {
@@ -4617,9 +4480,6 @@
       e.newThreadButton.removeEventListener("click", this.handlers.newTask);
       e.paperOnlyCheckbox.removeEventListener("change", this.handlers.togglePaperOnly);
       e.refreshButton.removeEventListener("click", this.handlers.refresh);
-      e.runtimeSettingsButton.removeEventListener("click", this.handlers.openRuntimeSettings);
-      e.settingsBackButton.removeEventListener("click", this.handlers.closeSettings);
-      e.autoPathButton.removeEventListener("click", this.handlers.useAutoPath);
       e.threadSearch.removeEventListener("input", this.handlers.searchThreads);
       e.threadList.removeEventListener("scroll", this.handlers.loadMoreThreads);
       e.archiveThreadButton.removeEventListener("click", this.handlers.archiveThread);
@@ -4627,9 +4487,6 @@
       e.imageOption.removeEventListener("click", this.handlers.chooseImages);
       e.generateImageOption.removeEventListener("click", this.handlers.chooseImageGeneration);
       e.sendButton.removeEventListener("click", this.handlers.sendOrStop);
-      e.reconnectButton.removeEventListener("click", this.handlers.reconnect);
-      e.languageSelect.removeEventListener("change", this.handlers.changeLanguage);
-      e.showWorkProcessToggle.removeEventListener("change", this.handlers.toggleWorkProcess);
       e.permissionInputs.networkAccess.removeEventListener("change", this.handlers.permissionChange);
       for (const handle of e.resizeHandles) {
         handle.removeEventListener("pointerdown", this.handlers.resizeStart);
@@ -4701,7 +4558,6 @@
       this.preparations.add(preparation);
       for (const other of this.views.values()) {
         other.updateComposerState?.();
-        if (other.elements?.reconnectButton) other.elements.reconnectButton.disabled = true;
         if (this.preparationFor(other)) other.showPendingResponse?.("preparing");
       }
       return preparation;
@@ -4711,9 +4567,6 @@
       if (!this.preparations.delete(preparation)) return;
       for (const view of this.views.values()) {
         view.updateComposerState?.();
-        if (view.elements?.reconnectButton) {
-          view.elements.reconnectButton.disabled = this.runningTurns.size > 0 || this.preparations.size > 0;
-        }
         if (!this.preparationFor(view) && !view.running) view.hidePendingResponse?.();
       }
     }
@@ -4802,7 +4655,6 @@
             this.setPreference(key, value);
           } else return;
           for (const view of this.views.values()) {
-            view.elements?.modelSettings?.update(this.modelCatalog);
             if (!view.threadID && !view.running && !view.creatingTask) {
               view.applyModelSelection(String(this.getPreference("model") || ""),
                 String(this.getPreference("reasoningEffort") || ""));
@@ -4838,7 +4690,6 @@
           view.activeTurnID = turnID;
           view.setRunning(true);
         }
-        view.elements.reconnectButton.disabled = true;
         view.renderThreadPicker();
       }
       return run;
@@ -4883,7 +4734,6 @@
           view.activeTurnID = "";
           view.setRunning(false);
         }
-        view.elements.reconnectButton.disabled = this.runningTurns.size > 0 || this.preparations.size > 0;
         view.renderThreadPicker();
       }
     }
@@ -5033,12 +4883,23 @@
       for (const view of this.views.values()) view.applyWorkProcessPreference();
     }
 
+    setRememberReaderSidebarScroll(enabled) {
+      this.setPreference("rememberReaderSidebarScroll", enabled);
+      for (const [win, state] of this.windowCleanups) {
+        if (enabled) {
+          state.stopRememberingScroll ??= rememberReaderSidebarScroll(win, this);
+        } else {
+          state.stopRememberingScroll?.();
+          state.stopRememberingScroll = null;
+        }
+      }
+    }
+
     setLanguage(value) {
       const language = modules.Localization.normalize(value);
       this.setPreference("language", language);
       this.locale = modules.Localization.effectiveLocale();
       for (const view of this.views.values()) {
-        view.elements.languageSelect.value = language;
         modules.Localization.refresh(view.body);
         view.updateThreadHeader();
       }
@@ -5200,12 +5061,16 @@
     addToWindow(win) {
       if (!win?.document || this.windowCleanups.has(win)) return;
       const localizationLink = this.ensureLocalization(win);
-      const cleanup = () => localizationLink?.remove();
-      this.windowCleanups.set(win, cleanup);
+      const stopRememberingScroll = this.getPreference("rememberReaderSidebarScroll") === true
+        ? rememberReaderSidebarScroll(win, this)
+        : null;
+      this.windowCleanups.set(win, { localizationLink, stopRememberingScroll });
     }
 
     removeFromWindow(win) {
-      this.windowCleanups.get(win)?.();
+      const state = this.windowCleanups.get(win);
+      state?.stopRememberingScroll?.();
+      state?.localizationLink?.remove();
       this.windowCleanups.delete(win);
       for (const [body, view] of this.views) {
         if (body.ownerDocument?.defaultView === win) this.destroyView(body, view);
@@ -5443,8 +5308,7 @@
         "renderTextSelectionPopup",
         this.readerSelectionHandler,
       );
-      for (const cleanup of this.windowCleanups.values()) cleanup();
-      this.windowCleanups.clear();
+      for (const win of this.windowCleanups.keys()) this.removeFromWindow(win);
       for (const style of this.styles) style.remove();
       this.styles.clear();
       for (const cleanup of this.selectionPopupCleanups) cleanup();

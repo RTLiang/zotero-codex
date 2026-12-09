@@ -40,7 +40,7 @@ function completedReply({ replyHeight, scrollTop = 2000, reloadedHistoryHeight =
     },
     disposeInteractiveViews() {}, renderContextAttachment() {}, cancelEdit() {}, hidePendingResponse() {},
     updateMessageActions() {},
-    showPage() {}, setRunning() {}, updateThreadHeader() {}, renderRequests() {}, setStatus() {}, applyModelSelection() {},
+    closePopovers() {}, setRunning() {}, updateThreadHeader() {}, renderRequests() {}, setStatus() {}, applyModelSelection() {},
     refreshThreads: async () => {}, showError(error) { throw error; },
   });
   view.renderTranscript(global.ZoteroCodexModules.Protocol.flattenTurns([{ items: messages.slice(0, 2) }]));

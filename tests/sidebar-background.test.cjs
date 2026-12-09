@@ -46,7 +46,7 @@ function viewFor(manager, id = "A") {
   const elements = Object.fromEntries([
     "input", "sendButton", "newThreadButton", "threadButton", "contextAddButton",
     "imageOption", "generateImageOption", "imageInput", "modelTrigger",
-    "modelChoice", "effortChoice", "modelNextTurnHint", "reconnectButton", "transcript",
+    "modelChoice", "effortChoice", "modelNextTurnHint", "transcript",
   ].map((name) => [name, element()]));
   const view = {
     draftPinnedSelections: SidebarView.prototype.draftPinnedSelections,
@@ -97,24 +97,17 @@ test("keeps chat switching available while a reply is running", () => {
   assert.equal(view.elements.sendButton.textContent, "■");
 });
 
-test("opening settings preserves the draft and a background completion keeps settings open", async () => {
-  const { manager, client } = session();
+test("a background completion preserves the draft while another window has focus", async () => {
+  const { manager, client, notifications } = session();
   const view = viewFor(manager);
-  Object.assign(view.elements, {
-    root: { dataset: {} }, chatView: element(), settingsView: element(), topbar: element(), moreButton: element(),
-  });
-  view.elements.settingsView.hidden = true;
   view.elements.input.value = "Keep my next question";
   manager.trackTurn("A", { turnID: "turn-A" });
-  SidebarView.prototype.showPage.call(view, "settings");
-  assert.equal(view.elements.chatView.hidden, true);
+  view.doc.hasFocus = () => false;
   assert.equal(view.running, true);
-  assert.equal(view.elements.input.value, "Keep my next question");
   client.emit("turn/completed", { threadId: "A", turn: { id: "turn-A", status: "completed" } });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(view.elements.settingsView.hidden, false);
-  assert.equal(view.elements.chatView.hidden, true);
   assert.equal(view.elements.input.value, "Keep my next question");
+  assert.deepEqual(notifications, [["A", "completed"]]);
   assert.equal(view.running, false);
   assert.equal(manager.runningTurns.size, 0);
 });

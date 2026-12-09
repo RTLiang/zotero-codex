@@ -116,7 +116,6 @@
       parent.appendChild(node);
       return node;
     }
-    element("p", t("Connection settings for this sidebar.", "此侧栏的连接设置。" )).className = "pref-intro";
     const fields = {};
     function section(title, description, collapsible = false) {
       const node = element(collapsible ? "details" : "section");
@@ -147,6 +146,26 @@
       ["zh-CN", "简体中文"],
     ]);
     language.value = api.language();
+    for (const [key, labelID, label, description] of [
+      ["rememberReaderSidebarScroll", "zotero-codex-remember-reader-sidebar-scroll", "Remember reader sidebar position",
+        "Restore the right sidebar’s scroll position when you switch back or reopen an article."],
+      ["showWorkProcess", "zotero-codex-show-work-process", "Show activity details",
+        "Show tool use, file changes, and reasoning summaries when available."],
+    ]) {
+      const row = element("label", "", interfaceSettings);
+      row.className = "pref-checkbox";
+      const checkbox = element("input", "", row);
+      checkbox.id = `codex-setting-${key}`;
+      checkbox.type = "checkbox";
+      checkbox.checked = api.readInterfaceToggle(key);
+      const title = element("span", label, row);
+      modules.Localization.setAttributes(title, labelID);
+      const help = element("small", description, interfaceSettings);
+      help.id = `${checkbox.id}-hint`;
+      modules.Localization.setAttributes(help, `${labelID}-description`);
+      checkbox.setAttribute("aria-describedby", help.id);
+      checkbox.addEventListener("change", () => api.saveInterfaceToggle(key, checkbox.checked));
+    }
     const models = section(t("Models", "模型"));
     models.id = "codex-setting-model";
     mountModels(models, api.models);

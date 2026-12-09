@@ -42,10 +42,10 @@ zotero-codex-language = 语言
 zotero-codex-language-auto = 跟随 Zotero
 zotero-codex-language-english = English
 zotero-codex-language-chinese = 简体中文
+zotero-codex-remember-reader-sidebar-scroll = 记住阅读器侧栏位置
+zotero-codex-remember-reader-sidebar-scroll-description = 切回或重新打开文章时，恢复右侧栏的滚动位置。
 zotero-codex-show-work-process = 显示执行详情
 zotero-codex-show-work-process-description = 显示可用的工具调用、文件变更和思考摘要。
-zotero-codex-show-work-process-control =
-    .aria-label = 显示执行详情
 
 zotero-codex-composer-input =
     .placeholder = 做任何事

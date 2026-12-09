@@ -20,7 +20,7 @@ Users attach images, view rendered Markdown and LaTeX, and enlarge attached or g
 - Click an image attachment or a completed message image. Click a rendered Mermaid diagram or its enlarge button for the diagram canvas.
 - Click + → Generate image, or type `$imagegen` in the composer.
 - Ask for a disposable local deliverable, then click its file link to open it.
-- Send a request for a formatted explanation. Open sidebar Settings to toggle Show activity details.
+- Send a request for a formatted explanation. Open Zotero Settings → Codex → Interface to toggle Show activity details.
 - In a paper chat with a PDF, click a figure, table, equation, section, physical page or explicit quoted passage reference in an assistant reply.
 
 ## Driving it with control.mjs and native app control
@@ -44,7 +44,7 @@ Preconditions:
 - With English plugin UI, ask for a Chinese explanation of the fixture PDF with a verified source citation. Inspect Chinese visible citation labels and unchanged target keys such as `#page=1`; click the reference and verify its physical page. Interface-language selection alone does not establish citation-label language.
 - In a fixture PDF chat, request Markdown links to synthetic HTTPS pages that do not match any fixture item. Confirm they remain blue `.zcs-link` anchors with their original URLs, and click one to verify it opens externally. For a current-paper URL without a locator, a title label such as `paper` or `全文` renders as a page-one `.zcs-pdf-reference`; an ordinary label retains a `.zcs-link` anchor, but clicking a URL matching a saved paper still opens its local PDF or library item. Inspect the clicked destination as well as the anchor class and URL. Add a link matching a second synthetic saved PDF with `#page=5` and a `3.2.2 节` label; compare it with the current-document link and verify both show their requested headings. Repeat after reopening the chat; PDF references should still navigate within Zotero.
 - Repeat a searchable reference with `click SELECTOR --capture reference-settled --capture-when .cursor/skills/verify-zotero-codex/scripts/pdf-reference-settled.js --run "$verify_run"`. This waits for both the temporary position highlight and Find paint to clear. Compare its annotation count to the baseline and inspect the screenshot. Test missing references and a valid click immediately afterward: the error must be recoverable and must not leave stale paint or a permanent message over the composer.
-- Open `click '.zcs-more-button'`, toggle the checkbox identified by `[data-zcs-l10n-id="zotero-codex-show-work-process-control"]`, and capture the difference after a real turn containing activity. Reopen settings to confirm the preference. A text-only reply cannot prove hidden tool activity.
+- Open Zotero Settings → Codex and toggle `#codex-setting-showWorkProcess` in the preferences window, and capture the difference after a real turn containing activity. Reopen settings to confirm the preference. A text-only reply cannot prove hidden tool activity.
 
 - To check Mermaid viewport persistence, zoom and pan, record the canvas transform, then close and reopen the preview for that diagram in the same sidebar. Compare the restored transform before using Fit.
 

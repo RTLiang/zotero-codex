@@ -13,7 +13,7 @@ Read papers with Codex beside you, right inside Zotero.
 3. In Zotero 10, open **Tools → Plugins**, click the gear button, and choose **Install Plugin From File…**. Select the downloaded XPI.
 4. Restart Zotero, select a paper or open a PDF, then click the **Codex** icon in the right sidebar.
 
-If Codex is not found automatically, enter its absolute executable path in the sidebar settings.
+If Codex is not found automatically, enter its absolute executable path under **Zotero Settings → Codex**.
 
 ## About
 
@@ -72,7 +72,7 @@ When an interactive view helps explain the answer, Codex can include a chart, sl
 - Choose “Generate image” or type `$imagegen` to request images; generated images appear directly in the conversation.
 - In the Codex sidebar's Settings → Interface → Language, choose **Follow Zotero**, **English**, or **简体中文**. The plugin defaults to following Zotero; an explicit choice changes only this plugin's interface, PDF selection button, notifications, and errors.
 - Choose from the models available to your Codex account and their supported reasoning efforts. Select Standard or Fast when offered by the model. While a response is running, you can choose settings for the next reply.
-- Set a default model for new chats in this plugin and refresh the model list in sidebar Settings or Zotero Settings → Codex.
+- Set a default model for new chats in this plugin and refresh the model list under **Zotero Settings → Codex**.
 - Copy messages. Editing your latest message updates the conversation; editing an earlier message starts a branch so later replies remain available.
 - Choose whether to include the current paper's title, authors, date, DOI, abstract, and local PDF path.
 - Automatically load the enabled, available official OpenAI Zotero skill to search papers, read indexed text, export BibTeX, insert citation keys, or import references. Normal chat continues when the skill is unavailable.
@@ -83,7 +83,7 @@ When an interactive view helps explain the answer, Codex can include a chart, sl
 
 ## Proxy, paths and dedicated storage
 
-Open **Zotero Settings → Codex** (also linked from the sidebar's settings).
+Open **Zotero Settings → Codex**.
 
 - **Proxy mode:** inherit Zotero's environment (the default), connect directly, or specify an HTTP/HTTPS/SOCKS5 proxy. Desktop Zotero may not inherit terminal proxy variables. Manual mode overrides all uppercase/lowercase proxy variables; direct mode clears them and bypasses every host. Use the actual Codex executable: a custom wrapper can override these choices.
 - **Codex executable:** an absolute path, or leave blank for auto-detection.
