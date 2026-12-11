@@ -392,8 +392,11 @@ interface TurnRequest {
         while (process && process === this.process && !this.closed) {
           const chunk = await process.stdout.readString();
           if (!chunk) break;
-          this.stdoutBuffer += chunk;
-          const lines = this.stdoutBuffer.split("\n");
+          if (!chunk.includes("\n")) {
+            this.stdoutBuffer += chunk;
+            continue;
+          }
+          const lines = `${this.stdoutBuffer}${chunk}`.split("\n");
           this.stdoutBuffer = lines.pop() || "";
           for (const line of lines) {
             if (!line.trim()) continue;

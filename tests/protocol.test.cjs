@@ -391,3 +391,10 @@ test("long scoped PDF ranges explicitly identify their bounded excerpts", () => 
   assert.match(value, /omitted/i);
   assert.ok(value.length <= 3000);
 });
+
+test("buildPdfEvidence preserves CJK and word minimum text threshold", () => {
+  assert.match(Protocol.buildPdfEvidence("示例", 1, "method"), /scanned\/image-only document/u);
+  assert.doesNotMatch(Protocol.buildPdfEvidence("示例文", 1, "method"), /scanned\/image-only document/u);
+  assert.match(Protocol.buildPdfEvidence("one two thr", 1, "method"), /scanned\/image-only document/u);
+  assert.doesNotMatch(Protocol.buildPdfEvidence("one two three four", 1, "method"), /scanned\/image-only document/u);
+});

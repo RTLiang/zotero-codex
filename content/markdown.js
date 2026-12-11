@@ -41,17 +41,30 @@
     return result + normalizeMath(source.slice(start));
   }
 
+  const BARE_LATEX_CJK_RE = /[\u3400-\u9fff]/u;
+  const BARE_LATEX_COMMAND_RE = /\\([A-Za-z]+)/gu;
+  const BARE_LATEX_KNOWN_COMMAND_RE = /^(?:frac|dfrac|tfrac|binom|sqrt|sum|prod|coprod|int|iint|iiint|oint|xrightarrow|xleftarrow|xleftrightarrow|xRightarrow|xLeftarrow|log|ln|exp|min|max|argmin|argmax|lim|sup|inf)$/u;
+  const BARE_LATEX_STYLE_COMMAND_RE = /^(?:mathcal|mathbb|mathrm|mathbf|mathit|mathsf|mathtt)(?:[A-Za-z])?$/u;
+  const BARE_LATEX_SIGNAL_RE = /(?:[=<>≤≥≈+*/]|\\(?:frac|dfrac|tfrac|binom|sqrt|sum|prod|coprod|int|iint|iiint|oint|xrightarrow|xleftarrow|xleftrightarrow|xRightarrow|xLeftarrow)\b|[_^](?:\{|[A-Za-z0-9]))/u;
+
   function isBareLatexLine(value) {
     const line = String(value || "").trim();
-    if (!line || line.includes("`") || !line.includes("\\") || /[\u3400-\u9fff]/u.test(line)) return false;
-    const commands = [...line.matchAll(/\\([A-Za-z]+)/gu)].map((match) => match[1]);
-    const recognized = commands.some((command) =>
-      /^(?:frac|dfrac|tfrac|binom|sqrt|sum|prod|coprod|int|iint|iiint|oint|xrightarrow|xleftarrow|xleftrightarrow|xRightarrow|xLeftarrow|log|ln|exp|min|max|argmin|argmax|lim|sup|inf)$/u.test(command)
-      || /^(?:mathcal|mathbb|mathrm|mathbf|mathit|mathsf|mathtt)(?:[A-Za-z])?$/u.test(command)
-      || LATEX_SYMBOLS.has(command));
+    if (!line || line.includes("`") || !line.includes("\\") || BARE_LATEX_CJK_RE.test(line)) return false;
+    if (!BARE_LATEX_SIGNAL_RE.test(line)) return false;
+    BARE_LATEX_COMMAND_RE.lastIndex = 0;
+    let recognized = false;
+    let match;
+    while ((match = BARE_LATEX_COMMAND_RE.exec(line))) {
+      const command = match[1];
+      if (BARE_LATEX_KNOWN_COMMAND_RE.test(command)
+        || BARE_LATEX_STYLE_COMMAND_RE.test(command)
+        || LATEX_SYMBOLS.has(command)) {
+        recognized = true;
+        break;
+      }
+    }
     if (!recognized) return false;
-    if (parseInlines(line).some(token => token.type === "math")) return false;
-    return /(?:[=<>≤≥≈+*/]|\\(?:frac|dfrac|tfrac|binom|sqrt|sum|prod|coprod|int|iint|iiint|oint|xrightarrow|xleftarrow|xleftrightarrow|xRightarrow|xLeftarrow)\b|[_^](?:\{|[A-Za-z0-9]))/u.test(line);
+    return !parseInlines(line).some(token => token.type === "math");
   }
 
   function splitTableRow(value) {
@@ -133,9 +146,10 @@
       if (fence) {
         const marker = fence[1][0];
         const minimum = fence[1].length;
+        const closeFence = new RegExp(`^ {0,3}${marker}{${minimum},}\\s*$`, "u");
         const content = [];
         index++;
-        while (index < lines.length && !new RegExp(`^ {0,3}${marker}{${minimum},}\\s*$`, "u").test(lines[index])) {
+        while (index < lines.length && !closeFence.test(lines[index])) {
           content.push(lines[index]);
           index++;
         }
@@ -584,8 +598,19 @@
     return "";
   }
 
+  const LATEX_TEXT_CACHE_LIMIT = 512;
+  const latexTextCache = new Map();
+
   function latexToText(value) {
-    return latexAstToText(parseLatex(value)).replace(/\s+/gu, " ").trim();
+    const key = String(value || "");
+    const cached = latexTextCache.get(key);
+    if (cached !== undefined) return cached;
+    const rendered = latexAstToText(parseLatex(value)).replace(/\s+/gu, " ").trim();
+    if (latexTextCache.size >= LATEX_TEXT_CACHE_LIMIT) {
+      latexTextCache.delete(latexTextCache.keys().next().value);
+    }
+    latexTextCache.set(key, rendered);
+    return rendered;
   }
 
   function pushText(tokens, value) {
@@ -595,8 +620,19 @@
     else tokens.push({ type: "text", text: value });
   }
 
+  const INLINE_PAIRS = [
+    ["**", "strong"], ["__", "strong"], ["~~", "del"], ["*", "em"], ["_", "em"],
+  ];
+  const INLINE_WHITESPACE_RE = /\s/u;
+  const INLINE_LINK_RE = /\[([^\]]+)\]\((?:<([^>\n]+)>|([^\s)]+))(?:\s+["']([^"']+)["'])?\)/uy;
+  const INLINE_AUTOLINK_RE = /<(https?:\/\/[^>\s]+)>/iuy;
+  const INLINE_BARE_URL_RE = /https?:\/\/[^\s<]+[^\s<.,;:!?\])}]/iuy;
+  const INLINE_ESCAPABLE_RE = /[\\`*{}\[\]()#+.!_>~$-]/u;
+  const INLINE_PLAIN_RUN_RE = /[^\\`*_~[<!$\n]+/uy;
+
   function parseInlines(value) {
     const source = String(value || "");
+    const length = source.length;
     const tokens = [];
     let index = 0;
     const findUnescaped = (delimiter, start) => {
@@ -610,8 +646,10 @@
       return -1;
     };
 
-    while (index < source.length) {
-      if (source.startsWith("\\(", index)) {
+    while (index < length) {
+      const ch = source[index];
+
+      if (ch === "\\" && source[index + 1] === "(") {
         const end = findUnescaped("\\)", index + 2);
         if (end > index + 2) {
           const latex = source.slice(index + 2, end);
@@ -621,10 +659,10 @@
         }
       }
 
-      if (source[index] === "$" && source[index - 1] !== "$" && source[index + 1] !== "$"
-        && !/\s/u.test(source[index + 1] || "")) {
+      if (ch === "$" && source[index - 1] !== "$" && source[index + 1] !== "$"
+        && !INLINE_WHITESPACE_RE.test(source[index + 1] || "")) {
         const end = findUnescaped("$", index + 1);
-        if (end > index + 1 && !/\s/u.test(source[end - 1])) {
+        if (end > index + 1 && !INLINE_WHITESPACE_RE.test(source[end - 1])) {
           const latex = source.slice(index + 1, end);
           tokens.push({ type: "math", latex, text: latexToText(latex) });
           index = end + 1;
@@ -632,7 +670,7 @@
         }
       }
 
-      if (source[index] === "`" && source[index + 1] !== "`") {
+      if (ch === "`" && source[index + 1] !== "`") {
         const end = source.indexOf("`", index + 1);
         if (end > index + 1) {
           tokens.push({ type: "code", text: source.slice(index + 1, end) });
@@ -641,26 +679,27 @@
         }
       }
 
-      const pairs = [
-        ["**", "strong"], ["__", "strong"], ["~~", "del"], ["*", "em"], ["_", "em"],
-      ];
-      let paired = false;
-      for (const [delimiter, type] of pairs) {
-        if (!source.startsWith(delimiter, index)) continue;
-        const end = source.indexOf(delimiter, index + delimiter.length);
-        if (end <= index + delimiter.length) continue;
-        tokens.push({
-          type,
-          children: parseInlines(source.slice(index + delimiter.length, end)),
-        });
-        index = end + delimiter.length;
-        paired = true;
-        break;
+      if (ch === "*" || ch === "_" || ch === "~") {
+        let paired = false;
+        for (let pairIndex = 0; pairIndex < INLINE_PAIRS.length; pairIndex++) {
+          const [delimiter, type] = INLINE_PAIRS[pairIndex];
+          if (delimiter[0] !== ch || !source.startsWith(delimiter, index)) continue;
+          const end = source.indexOf(delimiter, index + delimiter.length);
+          if (end <= index + delimiter.length) continue;
+          tokens.push({
+            type,
+            children: parseInlines(source.slice(index + delimiter.length, end)),
+          });
+          index = end + delimiter.length;
+          paired = true;
+          break;
+        }
+        if (paired) continue;
       }
-      if (paired) continue;
 
-      if (source[index] === "[") {
-        const link = source.slice(index).match(/^\[([^\]]+)\]\((?:<([^>\n]+)>|([^\s)]+))(?:\s+["']([^"']+)["'])?\)/u);
+      if (ch === "[") {
+        INLINE_LINK_RE.lastIndex = index;
+        const link = INLINE_LINK_RE.exec(source);
         if (link) {
           tokens.push({
             type: "link",
@@ -673,8 +712,9 @@
         }
       }
 
-      if (source[index] === "<") {
-        const autoLink = source.slice(index).match(/^<(https?:\/\/[^>\s]+)>/iu);
+      if (ch === "<") {
+        INLINE_AUTOLINK_RE.lastIndex = index;
+        const autoLink = INLINE_AUTOLINK_RE.exec(source);
         if (autoLink) {
           tokens.push({ type: "link", target: autoLink[1], children: [{ type: "text", text: autoLink[1] }] });
           index += autoLink[0].length;
@@ -682,17 +722,20 @@
         }
       }
 
-      if (/^https?:\/\//iu.test(source.slice(index))) {
-        const url = source.slice(index).match(/^https?:\/\/[^\s<]+[^\s<.,;:!?\])}]/iu)?.[0];
-        if (url) {
+      if (ch === "h" || ch === "H") {
+        INLINE_BARE_URL_RE.lastIndex = index;
+        const urlMatch = INLINE_BARE_URL_RE.exec(source);
+        if (urlMatch) {
+          const url = urlMatch[0];
           tokens.push({ type: "link", target: url, children: [{ type: "text", text: url }] });
           index += url.length;
           continue;
         }
       }
 
-      if (source[index] === "\n") {
-        const hard = source.slice(Math.max(0, index - 2), index) === "  " || source[index - 1] === "\\";
+      if (ch === "\n") {
+        const hard = (index >= 2 && source[index - 1] === " " && source[index - 2] === " ")
+          || source[index - 1] === "\\";
         if (hard) {
           const last = tokens[tokens.length - 1];
           if (last?.type === "text") last.text = last.text.replace(/[ \\]+$/u, "");
@@ -705,14 +748,15 @@
         continue;
       }
 
-      if (source[index] === "\\" && /[\\`*{}\[\]()#+.!_>~$-]/u.test(source[index + 1] || "")) {
+      if (ch === "\\" && INLINE_ESCAPABLE_RE.test(source[index + 1] || "")) {
         pushText(tokens, source[index + 1]);
         index += 2;
         continue;
       }
 
-      let end = index + 1;
-      while (end < source.length && !"\\`*_~[<!$\n".includes(source[end])) end++;
+      INLINE_PLAIN_RUN_RE.lastIndex = index + 1;
+      const plain = INLINE_PLAIN_RUN_RE.exec(source);
+      const end = plain ? INLINE_PLAIN_RUN_RE.lastIndex : index + 1;
       pushText(tokens, source.slice(index, end));
       index = end;
     }
@@ -834,23 +878,43 @@
     return createMathML(doc, "mtext", "");
   }
 
+  const KATEX_CACHE_LIMIT = 512;
+  const katexCaches = new WeakMap();
+
   function createRenderedMath(doc, latex, display = false) {
     const wrapper = create(doc, display ? "div" : "span", display ? "zcs-display-math" : "zcs-inline-math");
-    if (typeof global.katex?.renderToString === "function") {
-      try {
-        wrapper.innerHTML = global.katex.renderToString(String(latex), {
-          displayMode: display,
-          output: "htmlAndMathml",
-          throwOnError: false,
-          strict: "ignore",
-          trust: false,
-          maxSize: 20,
-          maxExpand: 1000,
-        });
-        return wrapper;
+    const renderToString = global.katex?.renderToString;
+    if (typeof renderToString === "function") {
+      const source = String(latex);
+      const cacheKey = `${display ? "D:" : "I:"}${source}`;
+      let cache = katexCaches.get(renderToString);
+      if (!cache) {
+        cache = new Map();
+        katexCaches.set(renderToString, cache);
       }
-      catch (_error) {
-        // Keep the existing MathML subset as a resilient fallback for unusual input.
+      let html = cache.get(cacheKey);
+      if (html === undefined) {
+        try {
+          html = renderToString.call(global.katex, source, {
+            displayMode: display,
+            output: "htmlAndMathml",
+            throwOnError: false,
+            strict: "ignore",
+            trust: false,
+            maxSize: 20,
+            maxExpand: 1000,
+          });
+          if (cache.size >= KATEX_CACHE_LIMIT) cache.delete(cache.keys().next().value);
+          cache.set(cacheKey, html);
+        }
+        catch (_error) {
+          // Keep the existing MathML subset as a resilient fallback for unusual input.
+          html = null;
+        }
+      }
+      if (html !== null) {
+        wrapper.innerHTML = html;
+        return wrapper;
       }
     }
     const math = createMathML(doc, "math");
@@ -999,8 +1063,104 @@
     }
   }
 
+  const renderedBlocks = new WeakMap();
+
+  function blockKey(block) {
+    switch (block.type) {
+      case "paragraph":
+        return `p:${block.text}`;
+      case "heading":
+        return `h${block.level}:${block.text}`;
+      case "hr":
+        return "hr";
+      case "math":
+        return `m:${block.text}`;
+      case "code":
+        return `c:${block.language}:${block.closed ? 1 : 0}:${block.text}`;
+      case "blockquote":
+        return `q:${block.children.map(blockKey).join("\u0000")}`;
+      case "list":
+        return `l:${block.ordered ? 1 : 0}:${block.start}:${block.items.map((item) =>
+          `${item.checked == null ? "n" : item.checked ? "t" : "f"}:${item.text}`).join("\u0000")}`;
+      case "table":
+        return `t:${block.alignment.join(",")}\u0000${block.header.join("\u0001")}\u0000${block.rows.map((row) =>
+          row.join("\u0001")).join("\u0002")}`;
+      default:
+        return JSON.stringify(block);
+    }
+  }
+
   function appendMarkdown(doc, parent, value, options = {}) {
-    appendBlocks(doc, parent, parseBlocks(value), options);
+    const blocks = parseBlocks(value);
+    const trackable = Boolean(parent && parent.childNodes);
+    const wasEmpty = trackable && parent.childNodes.length === 0;
+    const hasMermaid = blocks.some((block) =>
+      block.type === "code" && block.language.toLowerCase() === "mermaid" && block.closed && modules.DiagramFrame);
+    if (!hasMermaid && blocks.length > 1 && typeof doc.createDocumentFragment === "function") {
+      const fragment = doc.createDocumentFragment();
+      appendBlocks(doc, fragment, blocks, options);
+      parent.append(fragment);
+    }
+    else {
+      appendBlocks(doc, parent, blocks, options);
+    }
+    if (wasEmpty && parent.childNodes.length === blocks.length) {
+      const entries = new Array(blocks.length);
+      for (let i = 0; i < blocks.length; i++) {
+        entries[i] = { key: blockKey(blocks[i]), node: parent.childNodes[i] };
+      }
+      renderedBlocks.set(parent, entries);
+    }
+    else if (trackable) {
+      renderedBlocks.delete(parent);
+    }
+  }
+
+  function updateMarkdown(doc, parent, value, options = {}) {
+    const blocks = parseBlocks(value);
+    const prev = renderedBlocks.get(parent);
+    if (prev && parent?.childNodes && parent.childNodes.length === prev.length) {
+      let prefix = 0;
+      const nextEntries = [];
+      while (prefix < prev.length && prefix < blocks.length) {
+        const key = blockKey(blocks[prefix]);
+        if (prev[prefix].key !== key || parent.childNodes[prefix] !== prev[prefix].node) break;
+        nextEntries.push(prev[prefix]);
+        prefix++;
+      }
+      while (parent.childNodes.length > prefix) {
+        parent.lastChild.remove();
+      }
+      if (prefix < blocks.length) {
+        const tail = blocks.slice(prefix);
+        const hasMermaid = tail.some((block) =>
+          block.type === "code" && block.language.toLowerCase() === "mermaid" && block.closed && modules.DiagramFrame);
+        if (!hasMermaid && tail.length > 1 && typeof doc.createDocumentFragment === "function") {
+          const fragment = doc.createDocumentFragment();
+          appendBlocks(doc, fragment, tail, options);
+          parent.append(fragment);
+        }
+        else {
+          appendBlocks(doc, parent, tail, options);
+        }
+        if (parent.childNodes.length === blocks.length) {
+          for (let i = 0; i < tail.length; i++) {
+            nextEntries.push({ key: blockKey(tail[i]), node: parent.childNodes[prefix + i] });
+          }
+          renderedBlocks.set(parent, nextEntries);
+          return;
+        }
+        renderedBlocks.delete(parent);
+        return;
+      }
+      renderedBlocks.set(parent, nextEntries);
+      return;
+    }
+    if (typeof parent?.replaceChildren === "function") parent.replaceChildren();
+    else if (parent?.childNodes) {
+      while (parent.lastChild) parent.lastChild.remove();
+    }
+    appendMarkdown(doc, parent, value, options);
   }
 
   const exported = {
@@ -1014,6 +1174,7 @@
     parseLatex,
     latexToText,
     appendMarkdown,
+    updateMarkdown,
   };
 
   modules.Markdown = exported;

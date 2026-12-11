@@ -210,6 +210,7 @@ interface ProtocolModule {
   }
 
   function referencedSkills<T extends { name: string }>(text: string, skills: T[]): T[] {
+    if (!text || !skills.length || !text.includes("$")) return [];
     return skills.filter((skill) => {
       const escaped = skill.name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
       return new RegExp(`(?:^|\\s)\\$${escaped}(?=\\s|$)`, "iu").test(text);
@@ -291,7 +292,16 @@ interface ProtocolModule {
   function filterThreads(threads: unknown, query: unknown): ThreadSummary[] {
     const needle = String(query || "").trim().toLocaleLowerCase();
     if (!needle) return Array.isArray(threads) ? threads : [];
-    return (Array.isArray(threads) ? threads : []).filter((thread) => {
+    const list = Array.isArray(threads) ? threads : [];
+    if (!needle.includes("\n")) {
+      return list.filter((thread) =>
+        (typeof thread?.label === "string" && thread.label.toLocaleLowerCase().includes(needle))
+        || (typeof thread?.name === "string" && thread.name.toLocaleLowerCase().includes(needle))
+        || (typeof thread?.preview === "string" && thread.preview.toLocaleLowerCase().includes(needle))
+        || (typeof thread?.cwd === "string" && thread.cwd.toLocaleLowerCase().includes(needle)),
+      );
+    }
+    return list.filter((thread) => {
       const haystack = [thread?.label, thread?.name, thread?.preview, thread?.cwd]
         .filter(Boolean)
         .join("\n")
@@ -307,12 +317,41 @@ interface ProtocolModule {
     );
   }
 
+  const FORMATTER_CACHE_LIMIT = 16;
+  const relativeTimeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+  const shortDateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+  function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
+    let formatter = relativeTimeFormatters.get(locale);
+    if (!formatter) {
+      formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+      if (relativeTimeFormatters.size >= FORMATTER_CACHE_LIMIT) {
+        relativeTimeFormatters.delete(relativeTimeFormatters.keys().next().value!);
+      }
+      relativeTimeFormatters.set(locale, formatter);
+    }
+    return formatter;
+  }
+
+  function getShortDateFormatter(locale: string): Intl.DateTimeFormat {
+    let formatter = shortDateFormatters.get(locale);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
+      if (shortDateFormatters.size >= FORMATTER_CACHE_LIMIT) {
+        shortDateFormatters.delete(shortDateFormatters.keys().next().value!);
+      }
+      shortDateFormatters.set(locale, formatter);
+    }
+    return formatter;
+  }
+
   function relativeThreadTime(timestamp: unknown, now = Date.now(), locale = "en-US"): string {
     let value = Number(timestamp || 0);
     if (!Number.isFinite(value) || value <= 0) return "";
     if (value < 1e12) value *= 1000;
     const seconds = Math.max(0, Math.floor((Number(now) - value) / 1000));
-    const formatter = new Intl.RelativeTimeFormat(locale || "en-US", { numeric: "auto" });
+    const resolvedLocale = locale || "en-US";
+    const formatter = getRelativeTimeFormatter(resolvedLocale);
     if (seconds < 60) return formatter.format(0, "second");
     const minutes = Math.floor(seconds / 60);
     if (minutes < 60) return formatter.format(-minutes, "minute");
@@ -322,7 +361,7 @@ interface ProtocolModule {
     if (days < 7) return formatter.format(-days, "day");
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "";
-    return new Intl.DateTimeFormat(locale || "en-US", { month: "short", day: "numeric" }).format(date);
+    return getShortDateFormatter(resolvedLocale).format(date);
   }
 
   function userInputText(content: unknown): string {
@@ -622,16 +661,40 @@ interface ProtocolModule {
     ));
   }
 
+  const PDF_WORD_RE = /[\p{L}]{3,}/gu;
+  const PDF_CJK_RE = /[\u3400-\u9fff]/gu;
+  const PDF_STOP_WORDS = new Set([
+    "about", "and", "are", "can", "does", "explain", "find", "for", "from", "how",
+    "into", "its", "locate", "paper", "please", "section", "show", "study", "summarize",
+    "the", "this", "what", "where", "which", "with",
+  ]);
+  const PDF_CJK_TERMS: [RegExp, string][] = [
+    [/消融/u, "ablation"], [/实验/u, "experiment"], [/方法/u, "method"],
+    [/结果/u, "result"], [/结论/u, "conclusion"], [/局限/u, "limitation"],
+  ];
+  const PDF_HEADING_RE = /^([1-9]\d{0,2}(?:\.\d{1,2}){0,2})\s+([A-Z][^\n]{2,90})$/u;
+
+  function hasEnoughPdfText(textValue: string): boolean {
+    let count = 0;
+    PDF_WORD_RE.lastIndex = 0;
+    while (PDF_WORD_RE.exec(textValue)) {
+      if (++count >= 4) return true;
+    }
+    PDF_CJK_RE.lastIndex = 0;
+    while (PDF_CJK_RE.exec(textValue)) {
+      if (++count >= 4) return true;
+    }
+    return false;
+  }
+
   function buildPdfEvidence(text: unknown, extractedPages: unknown, question: unknown): string {
     const textValue = typeof text === "string" ? text.trim() : "";
-    const extractedWords = textValue.match(/[\p{L}]{3,}/gu) || [];
-    const cjkCharacters = textValue.match(/[\u3400-\u9fff]/gu) || [];
     const pageCount = typeof extractedPages === "number" && Number.isInteger(extractedPages)
       ? extractedPages
       : 0;
     // A handful of page numbers or headers is common in image-only scans. Do
     // not present that as useful evidence or let it imply the paper is empty.
-    if (extractedWords.length + cjkCharacters.length < 4 || pageCount < 1) {
+    if (pageCount < 1 || !hasEnoughPdfText(textValue)) {
       return [
         "Zotero found no searchable PDF text (or only a tiny amount), so this may be a scanned/image-only document.",
         "Do not infer that the paper lacks relevant content. The local PDF path is included in Zotero context: try reading it with available local PDF/OCR tools, preferably only the relevant pages. Do not upload the document to an external OCR service.",
@@ -658,46 +721,53 @@ interface ProtocolModule {
 
   function selectPdfEvidence(pages: { text: string; pageNumber: number | null }[], question: unknown): string {
     const location = (page: number | null) => page === null ? "page unavailable" : `physical PDF page ${page}`;
-    const stopWords = new Set([
-      "about", "and", "are", "can", "does", "explain", "find", "for", "from", "how",
-      "into", "its", "locate", "paper", "please", "section", "show", "study", "summarize",
-      "the", "this", "what", "where", "which", "with",
-    ]);
     const terms = [...new Set(String(question || "").toLowerCase().match(/[a-z][a-z0-9-]{2,}/gu) || [])]
-      .filter(term => !stopWords.has(term));
-    for (const [pattern, term] of [
-      [/消融/u, "ablation"], [/实验/u, "experiment"], [/方法/u, "method"],
-      [/结果/u, "result"], [/结论/u, "conclusion"], [/局限/u, "limitation"],
-    ] as [RegExp, string][]) if (pattern.test(question as string)) terms.push(term);
+      .filter(term => !PDF_STOP_WORDS.has(term));
+    const questionText = String(question || "");
+    for (const [pattern, term] of PDF_CJK_TERMS) {
+      if (pattern.test(questionText)) terms.push(term);
+    }
     const queryTerms = [...new Set(terms)];
+    const termCount = queryTerms.length;
     const headings: string[] = [];
-    const matches: { page: number | null; lineIndex: number; score: number; excerpt: string }[] = [];
-    pages.forEach(({ text: page, pageNumber }) => {
+    const matches: { page: number | null; lines: string[]; lineIndex: number; score: number }[] = [];
+    for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
+      const { text: page, pageNumber } = pages[pageIndex]!;
       const lines = page.split(/\r?\n/u);
-      lines.forEach((line, lineIndex) => {
-        const trimmed = line.trim();
-        const heading = trimmed.match(/^([1-9]\d{0,2}(?:\.\d{1,2}){0,2})\s+([A-Z][^\n]{2,90})$/u);
-        if (heading && headings.length < 80) {
-          headings.push(`Section ${heading[1]}, ${location(pageNumber)}: ${trimmed}`);
+      for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+        const trimmed = lines[lineIndex]!.trim();
+        if (!trimmed) continue;
+        const firstCode = trimmed.charCodeAt(0);
+        let heading: RegExpMatchArray | null = null;
+        if (firstCode >= 49 && firstCode <= 57 && (headings.length < 80 || termCount > 0)) {
+          heading = trimmed.match(PDF_HEADING_RE);
+          if (heading && headings.length < 80) {
+            headings.push(`Section ${heading[1]}, ${location(pageNumber)}: ${trimmed}`);
+          }
         }
-        const hits = queryTerms.filter(term => trimmed.toLowerCase().includes(term));
-        if (!hits.length) return;
-        const excerpt = lines.slice(Math.max(0, lineIndex - 1), Math.min(lines.length, lineIndex + 12))
-          .join("\n").trim().slice(0, 1500);
+        if (termCount === 0) continue;
+        const lower = trimmed.toLowerCase();
+        let hits = 0;
+        for (let termIndex = 0; termIndex < termCount; termIndex++) {
+          if (lower.includes(queryTerms[termIndex]!)) hits++;
+        }
+        if (hits === 0) continue;
         matches.push({
           page: pageNumber,
+          lines,
           lineIndex,
-          score: hits.length * 10 + (heading ? 100 : 0),
-          excerpt,
+          score: hits * 10 + (heading ? 100 : 0),
         });
-      });
-    });
+      }
+    }
     matches.sort((a, b) => b.score - a.score || (a.page ?? 0) - (b.page ?? 0) || a.lineIndex - b.lineIndex);
-    const selected: typeof matches = [];
+    const selected: { page: number | null; excerpt: string }[] = [];
     const pageCounts = new Map<number | null, number>();
     for (const match of matches) {
       if (match.page !== null && (pageCounts.get(match.page) || 0) >= 2) continue;
-      selected.push(match);
+      const excerpt = match.lines.slice(Math.max(0, match.lineIndex - 1), Math.min(match.lines.length, match.lineIndex + 12))
+        .join("\n").trim().slice(0, 1500);
+      selected.push({ page: match.page, excerpt });
       pageCounts.set(match.page, (pageCounts.get(match.page) || 0) + 1);
       if (selected.length === 5) break;
     }

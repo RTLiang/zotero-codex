@@ -550,6 +550,20 @@
     };
   }
 
+  const paperContextIdentities = new WeakMap();
+
+  function getPaperContextIdentities(context) {
+    let cached = paperContextIdentities.get(context);
+    if (!cached || cached.url !== context.url || cached.doi !== context.doi) {
+      const ids = [];
+      if (context.url) ids.push(paperLinkIdentity(context.url));
+      if (context.doi) ids.push(paperLinkIdentity(context.doi));
+      cached = { url: context.url, doi: context.doi, ids };
+      paperContextIdentities.set(context, cached);
+    }
+    return cached.ids;
+  }
+
   function resolvePaperLink(target, context, label = "") {
     const value = String(target || "").trim();
     if (!context?.attachmentID || !context.pdfPath) {
@@ -560,9 +574,12 @@
     if (value.startsWith("#")) return { kind: "text" };
     const sameFile = value === context.pdfPath || value === `file://${context.pdfPath}`;
     if (!sameFile && (value.startsWith("/") || /^file:\/\//iu.test(value))) return null;
-    const identity = paperLinkIdentity(value);
-    const samePaper = sameFile || [context.url, context.doi]
-      .filter(Boolean).some((candidate) => paperLinkIdentity(candidate) === identity);
+    const samePaper = sameFile || (() => {
+      const ids = getPaperContextIdentities(context);
+      if (!ids.length) return false;
+      const identity = paperLinkIdentity(value);
+      return ids.includes(identity);
+    })();
     const reference = pdfLinkLocation(value, label);
     const titleLink = /^(?:本文|原文|论文|全文|paper|full text)$/iu.test(String(label).trim());
     const webLink = /^https?:\/\//iu.test(value);
@@ -864,6 +881,24 @@
     return (pageEvidence + evidence).slice(0, 3000);
   }
 
+  const responseTimeFormatters = new Map();
+
+  function formatResponseTime(locale, date) {
+    const key = locale || "en-US";
+    let formatter = responseTimeFormatters.get(key);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat(key, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+      if (responseTimeFormatters.size >= 16) {
+        responseTimeFormatters.delete(responseTimeFormatters.keys().next().value);
+      }
+      responseTimeFormatters.set(key, formatter);
+    }
+    return formatter.format(date);
+  }
+
   function appendMarkdown(doc, parent, value, openPdfReference = null, paperContext = null, openDiagramPreview = null) {
     Markdown.appendMarkdown(doc, parent, value, {
       openTarget: (target, label) => openMarkdownTarget(target, label, openPdfReference),
@@ -871,6 +906,53 @@
       resolveLink: (target, label) => resolvePaperLink(target, paperContext, label),
       openDiagramPreview,
     });
+  }
+
+  function cancelStreamingFrame(view) {
+    if (!view?.streamingFrame) return;
+    view.doc?.defaultView?.cancelAnimationFrame?.(view.streamingFrame);
+    view.streamingFrame = 0;
+  }
+
+  function flushStreamingRender(view) {
+    cancelStreamingFrame(view);
+    if (!view?.streamingNode || view.destroyed) return;
+    const content = view.streamingContentNode || view.streamingNode.querySelector?.(".zcs-message-content");
+    if (!content) return;
+    view.streamingContentNode = content;
+    updateMarkdown(view.doc, content, view.streamingText,
+      (reference, attachmentID) => view.openPdfReference(reference, attachmentID),
+      view.context, (source, opener) => view.openDiagramPreview(source, opener));
+    const record = view.transcriptEntries?.get(view.streamingNode);
+    if (record) {
+      record.entry.text = view.streamingText;
+      record.signature = "";
+    }
+  }
+
+  function resetStreamingState(view, { flush = false } = {}) {
+    if (flush) flushStreamingRender(view);
+    else cancelStreamingFrame(view);
+    view.streamingText = "";
+    view.streamingNode = null;
+    view.streamingContentNode = null;
+    view.streamingItemID = "";
+    view.streamingPhase = "final";
+  }
+
+  function updateMarkdown(doc, parent, value, openPdfReference = null, paperContext = null, openDiagramPreview = null) {
+    const options = {
+      openTarget: (target, label) => openMarkdownTarget(target, label, openPdfReference),
+      openPdfReference: paperContext?.attachmentID ? openPdfReference : null,
+      resolveLink: (target, label) => resolvePaperLink(target, paperContext, label),
+      openDiagramPreview,
+    };
+    if (typeof Markdown.updateMarkdown === "function") {
+      Markdown.updateMarkdown(doc, parent, value, options);
+      return;
+    }
+    parent.replaceChildren();
+    Markdown.appendMarkdown(doc, parent, value, options);
   }
 
   class SidebarView {
@@ -904,6 +986,8 @@
       this.creatingTask = false;
       this.streamingText = "";
       this.streamingNode = null;
+      this.streamingContentNode = null;
+      this.streamingFrame = 0;
       this.streamingItemID = "";
       this.streamingPhase = "final";
       this.pendingResponseNode = null;
@@ -2127,10 +2211,7 @@
       this.activePaperKey = "";
       this.activeTurnID = "";
       this.running = false;
-      this.streamingText = "";
-      this.streamingNode = null;
-      this.streamingItemID = "";
-      this.streamingPhase = "final";
+      resetStreamingState(this);
       this.nextTurnSelectionPending = false;
       this.images = [];
       if (!this.elements) return;
@@ -2920,8 +3001,7 @@
       if (this.running) {
         this.running = false;
         this.activeTurnID = "";
-        this.streamingText = "";
-        this.streamingNode = null;
+        resetStreamingState(this);
       }
       const threadID = paperKey ? this.manager.getPaperThread(paperKey) : "";
       if (threadID) {
@@ -2934,6 +3014,7 @@
     }
 
     renderThreadPicker() {
+      if (this.elements.threadPopover?.hidden) return;
       const list = this.elements.threadList;
       const scrollTop = list.scrollTop;
       list.replaceChildren();
@@ -2967,6 +3048,10 @@
         ));
         return;
       }
+      const now = Date.now();
+      const target = typeof this.doc.createDocumentFragment === "function"
+        ? this.doc.createDocumentFragment()
+        : list;
       for (const thread of rows) {
         const row = create(this.doc, "button", "zcs-menu-row zcs-thread-row");
         row.type = "button";
@@ -2979,7 +3064,7 @@
             this.doc,
             "span",
             "zcs-row-meta",
-            Protocol.relativeThreadTime(thread.timestamp, Date.now(), this.manager.locale),
+            Protocol.relativeThreadTime(thread.timestamp, now, this.manager.locale),
           );
         copy.append(
           create(this.doc, "span", "zcs-row-title", thread.label),
@@ -3000,8 +3085,9 @@
           const rect = row.getBoundingClientRect();
           this.openThreadContextMenu(thread.id, rect.left + 24, rect.bottom, row);
         });
-        list.append(row);
+        target.append(row);
       }
+      if (target !== list) list.append(target);
       list.scrollTop = scrollTop;
     }
 
@@ -3120,10 +3206,7 @@
       const serial = ++this.loadSerial;
       this.threadID = threadID;
       this.thread = null;
-      this.streamingText = "";
-      this.streamingNode = null;
-      this.streamingItemID = "";
-      this.streamingPhase = "final";
+      resetStreamingState(this);
       this.hidePendingResponse();
       if (switching) this.renderEmpty("", "");
       const active = this.manager.runningTurns.get(threadID);
@@ -3229,6 +3312,7 @@
     }
 
     renderTranscript(entries, { preserveScroll = false } = {}) {
+      cancelStreamingFrame(this);
       const transcript = this.elements.transcript;
       const messages = Protocol.groupTranscriptEntries(entries);
       const latestUserIndex = messages.findLastIndex?.((entry) => entry.role === "user")
@@ -3244,9 +3328,13 @@
       for (const [index, entry] of messages.entries()) {
         const node = existing[index];
         const record = this.transcriptEntries?.get(node);
-        if (!record || this.transcriptEntrySignature(record.entry) !== this.transcriptEntrySignature(entry)) break;
+        if (!record) break;
+        const recordSignature = record.signature || (record.signature = this.transcriptEntrySignature(record.entry));
+        const entrySignature = this.transcriptEntrySignature(entry);
+        if (recordSignature !== entrySignature) break;
         this.updateMessageActions(node, entry, { editMode: index === latestUserIndex ? "revert" : "fork" });
         record.entry = entry;
+        record.signature = entrySignature;
         for (const view of record.views) retainedViews.add(view);
         retained++;
       }
@@ -3717,10 +3805,7 @@
         const actions = create(this.doc, "div", "zcs-message-actions");
         if (entry.role === "assistant" && entry.completedAt) {
           const date = new Date(entry.completedAt * 1000);
-          const formatted = new Intl.DateTimeFormat(this.manager.locale, {
-            dateStyle: "medium",
-            timeStyle: "short",
-          }).format(date);
+          const formatted = formatResponseTime(this.manager.locale, date);
           const time = createL10n(this.doc, "time", "zcs-response-time",
             "zotero-codex-response-time", `Completed at ${formatted}`, { time: formatted });
           time.dateTime = date.toISOString();
@@ -3818,10 +3903,9 @@
       if (!item || item.type !== "agentMessage") return;
       const itemID = String(item.id || "");
       if (itemID && itemID === this.streamingItemID) return;
+      resetStreamingState(this, { flush: true });
       this.streamingItemID = itemID;
       this.streamingPhase = Protocol.normalizeMessagePhase(item.phase);
-      this.streamingText = "";
-      this.streamingNode = null;
     }
 
     showPendingResponse(phase = "working") {
@@ -3846,10 +3930,9 @@
     renderStreamingDelta(delta, itemID = "") {
       if (!delta) return;
       if (itemID && itemID !== this.streamingItemID) {
+        resetStreamingState(this, { flush: true });
         this.streamingItemID = itemID;
         this.streamingPhase = "final";
-        this.streamingText = "";
-        this.streamingNode = null;
       }
       this.streamingText += delta;
       if (this.streamingPhase !== "commentary" || this.manager.isWorkProcessVisible()) {
@@ -3860,14 +3943,26 @@
           { role: "assistant", phase: this.streamingPhase, text: this.streamingText },
           { streaming: true },
         );
+        this.streamingContentNode = this.streamingNode.querySelector(".zcs-message-content");
       }
       else {
-        const content = this.streamingNode.querySelector(".zcs-message-content");
-        content.replaceChildren();
-        appendMarkdown(this.doc, content, this.streamingText,
-          (reference, attachmentID) => this.openPdfReference(reference, attachmentID),
-          this.context, (source, opener) => this.openDiagramPreview(source, opener));
-        this.transcriptEntries.get(this.streamingNode).entry.text = this.streamingText;
+        const record = this.transcriptEntries?.get(this.streamingNode);
+        if (record) {
+          record.entry.text = this.streamingText;
+          record.signature = "";
+        }
+        const scheduleFrame = this.doc?.defaultView?.requestAnimationFrame;
+        if (typeof scheduleFrame === "function") {
+          if (!this.streamingFrame) {
+            this.streamingFrame = scheduleFrame.call(this.doc.defaultView, () => {
+              this.streamingFrame = 0;
+              flushStreamingRender(this);
+            });
+          }
+        }
+        else {
+          flushStreamingRender(this);
+        }
       }
     }
 
@@ -3881,10 +3976,7 @@
       this.thread = null;
       this.activeTurnID = "";
       this.running = false;
-      this.streamingText = "";
-      this.streamingNode = null;
-      this.streamingItemID = "";
-      this.streamingPhase = "final";
+      resetStreamingState(this);
       this.nextTurnSelectionPending = false;
       this.images = [];
       this.hidePendingResponse();
@@ -4031,10 +4123,7 @@
         this.renderContextAttachment();
         this.updateComposerState();
         this.appendOptimisticUser(text, images, selections);
-        this.streamingText = "";
-        this.streamingNode = null;
-        this.streamingItemID = "";
-        this.streamingPhase = "final";
+        resetStreamingState(this);
         this.showPendingResponse();
         this.setRunning(true);
 
@@ -4246,10 +4335,7 @@
         this.activeTurnID = "";
         this.setRunning(false);
         this.hidePendingResponse();
-        this.streamingText = "";
-        this.streamingNode = null;
-        this.streamingItemID = "";
-        this.streamingPhase = "final";
+        resetStreamingState(this, { flush: true });
         const epoch = this.contextEpoch;
         void this.selectThread(completedThreadID, { preserveScroll: true })
           .then((selected) => selected && this.threadID === completedThreadID &&
@@ -4270,10 +4356,7 @@
         const ui = modules.InteractiveUI?.parseItem(params.item);
         if (ui && !this.elements.transcript.querySelector(`[data-interactive-id="${ui.id}"]`)) {
           this.hidePendingResponse();
-          this.streamingText = "";
-          this.streamingNode = null;
-          this.streamingItemID = "";
-          this.streamingPhase = "final";
+          resetStreamingState(this, { flush: true });
           this.appendEntry({ role: "interactiveUI", ...ui });
         }
       }
@@ -4454,6 +4537,7 @@
 
     destroy() {
       if (this.destroyed) return;
+      cancelStreamingFrame(this);
       this.disposeInteractiveViews();
       this.destroyed = true;
       if (this.transientStatusTimer != null) global.clearTimeout(this.transientStatusTimer);

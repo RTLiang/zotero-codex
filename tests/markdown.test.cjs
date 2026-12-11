@@ -284,3 +284,107 @@ test("does not mistake ordinary backslash text for display math", () => {
   assert.equal(Markdown.parseBlocks(String.raw`结果是 \alpha + \beta`)[0].type, "paragraph");
   assert.equal(Markdown.parseBlocks(String.raw`\alpha + \beta`)[0].type, "math");
 });
+
+test("updateMarkdown reuses unchanged prefix blocks and updates changed trailing blocks", () => {
+  function makeNode(tag) {
+    return {
+      tag,
+      className: "",
+      dataset: {},
+      style: {},
+      childNodes: [],
+      parentNode: null,
+      textContent: "",
+      append(...items) {
+        for (const item of items) {
+          if (item.tag === "#fragment") {
+            const moved = item.childNodes.slice();
+            item.childNodes.length = 0;
+            for (const child of moved) {
+              child.parentNode = this;
+              this.childNodes.push(child);
+            }
+          }
+          else {
+            item.parentNode = this;
+            this.childNodes.push(item);
+          }
+        }
+      },
+      replaceChildren() {
+        for (const child of this.childNodes) child.parentNode = null;
+        this.childNodes.length = 0;
+      },
+      remove() {
+        if (!this.parentNode) return;
+        const index = this.parentNode.childNodes.indexOf(this);
+        if (index >= 0) this.parentNode.childNodes.splice(index, 1);
+        this.parentNode = null;
+      },
+      get lastChild() {
+        return this.childNodes[this.childNodes.length - 1] || null;
+      },
+      setAttribute() {},
+      addEventListener() {},
+      classList: { add() {} },
+    };
+  }
+  const doc = {
+    createElement: (tag) => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    createTextNode: (text) => ({ tag: "#text", text, parentNode: null }),
+    createDocumentFragment: () => makeNode("#fragment"),
+  };
+  const root = doc.createElement("div");
+
+  Markdown.appendMarkdown(doc, root, "## Sample Heading\n\nFirst paragraph.\n\nSecond");
+  assert.equal(root.childNodes.length, 3);
+  const headingNode = root.childNodes[0];
+  const firstParagraphNode = root.childNodes[1];
+
+  Markdown.updateMarkdown(doc, root, "## Sample Heading\n\nFirst paragraph.\n\nSecond paragraph.");
+  assert.equal(root.childNodes.length, 3);
+  assert.equal(root.childNodes[0], headingNode);
+  assert.equal(root.childNodes[1], firstParagraphNode);
+  assert.equal(root.childNodes[2].childNodes[0].text, "Second paragraph.");
+
+  // A later delta turning the trailing paragraph into a setext heading replaces that block cleanly.
+  Markdown.updateMarkdown(doc, root, "## Sample Heading\n\nFirst paragraph.\n\nSecond paragraph.\n---");
+  assert.equal(root.childNodes.length, 3);
+  assert.equal(root.childNodes[0], headingNode);
+  assert.equal(root.childNodes[1], firstParagraphNode);
+  assert.equal(root.childNodes[2].tag, "h2");
+});
+
+test("caches KaTeX renders per renderer instance without leaking across swapped renderers", t => {
+  const previousKaTeX = global.katex;
+  t.after(() => {
+    if (previousKaTeX === undefined) delete global.katex;
+    else global.katex = previousKaTeX;
+  });
+  let calls = 0;
+  global.katex = {
+    renderToString(source) {
+      calls++;
+      return `<span class="katex">${source}</span>`;
+    },
+  };
+  const doc = {
+    createElement: (tag) => ({ tag, className: "", children: [], append(...nodes) { this.children.push(...nodes); } }),
+    createTextNode: (text) => ({ tag: "#text", text }),
+  };
+  const root = { children: [], append(...nodes) { this.children.push(...nodes); } };
+  Markdown.appendMarkdown(doc, root, "$a+b$ and $a+b$");
+  assert.equal(calls, 1);
+
+  let secondCalls = 0;
+  global.katex = {
+    renderToString(source) {
+      secondCalls++;
+      return `<span class="katex-v2">${source}</span>`;
+    },
+  };
+  Markdown.appendMarkdown(doc, root, "$a+b$");
+  assert.equal(secondCalls, 1);
+  assert.equal(root.children[1].children[0].innerHTML, '<span class="katex-v2">a+b</span>');
+});

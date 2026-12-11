@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 global.ZoteroCodexModules = {
-  InteractiveUI: require("../content/interactive-ui.js"), Protocol: require("../content/protocol.js"), CodexClient: { getHomeDirectory: () => "/tmp" }, Markdown: {},
+  InteractiveUI: require("../content/interactive-ui.js"), Protocol: require("../content/protocol.js"), CodexClient: { getHomeDirectory: () => "/tmp" }, Markdown: require("../content/markdown.js"),
 };
 require("../content/localization.js");
 require("../content/sidebar.js");
@@ -312,4 +312,112 @@ test("quiet refresh and message editing preserve the preparing sender's draft", 
   assert.equal(owner.elements.input.value, "Keep this sample question");
   assert.equal(owner.editingMessage, undefined);
   manager.finishPreparation(preparation);
+});
+
+test("renderStreamingDelta coalesces rapid deltas per animation frame and flushes on completion", () => {
+  const { manager } = session();
+  const frames = [];
+  let canceled = 0;
+  let contentRenders = 0;
+  function makeNode(tag) {
+    return {
+      tag,
+      className: "",
+      dataset: {},
+      style: {},
+      childNodes: [],
+      parentNode: null,
+      textContent: "",
+      append(...items) {
+        contentRenders++;
+        for (const item of items) {
+          if (item.tag === "#fragment") {
+            const moved = item.childNodes.slice();
+            item.childNodes.length = 0;
+            for (const child of moved) { child.parentNode = this; this.childNodes.push(child); }
+          }
+          else { item.parentNode = this; this.childNodes.push(item); }
+        }
+      },
+      replaceChildren() {
+        for (const child of this.childNodes) child.parentNode = null;
+        this.childNodes.length = 0;
+      },
+      remove() {
+        if (!this.parentNode) return;
+        const index = this.parentNode.childNodes.indexOf(this);
+        if (index >= 0) this.parentNode.childNodes.splice(index, 1);
+        this.parentNode = null;
+      },
+      get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; },
+      querySelector(selector) { return selector === ".zcs-message-content" ? this : null; },
+      setAttribute() {},
+      addEventListener() {},
+      classList: { add() {} },
+    };
+  }
+  const contentNode = makeNode("div");
+  const doc = {
+    createElement: (tag) => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    createTextNode: (text) => ({ tag: "#text", text, parentNode: null }),
+    createDocumentFragment: () => makeNode("#fragment"),
+    defaultView: {
+      requestAnimationFrame(cb) { frames.push(cb); return frames.length; },
+      cancelAnimationFrame() { canceled++; },
+    },
+  };
+  const view = {
+    manager,
+    doc,
+    context: null,
+    destroyed: false,
+    streamingText: "",
+    streamingNode: null,
+    streamingContentNode: null,
+    streamingFrame: 0,
+    streamingItemID: "",
+    streamingPhase: "final",
+    transcriptEntries: new WeakMap(),
+    hidePendingResponse() {},
+    appendEntry(entry) {
+      contentNode.replaceChildren();
+      contentNode.append(doc.createTextNode(entry.text));
+      this.transcriptEntries.set(contentNode, { entry, views: [] });
+      return contentNode;
+    },
+  };
+
+  // First delta renders immediately; subsequent deltas within a frame coalesce into one scheduled frame.
+  SidebarView.prototype.renderStreamingDelta.call(view, "Hello", "item-1");
+  const afterFirst = contentRenders;
+  SidebarView.prototype.renderStreamingDelta.call(view, " sample", "item-1");
+  SidebarView.prototype.renderStreamingDelta.call(view, " world", "item-1");
+  assert.equal(frames.length, 1);
+  assert.equal(contentRenders, afterFirst);
+  assert.equal(view.transcriptEntries.get(contentNode).entry.text, "Hello sample world");
+
+  // Running the animation frame paints the coalesced text once.
+  frames.shift()();
+  assert.equal(contentNode.childNodes[0].childNodes[0].text, "Hello sample world");
+
+  // Switching items flushes any pending frame synchronously before starting the next item.
+  SidebarView.prototype.renderStreamingDelta.call(view, "!", "item-1");
+  assert.equal(frames.length, 1);
+  SidebarView.prototype.renderStreamingDelta.call(view, "Next", "item-2");
+  assert.equal(canceled, 1);
+  assert.equal(view.streamingItemID, "item-2");
+  assert.equal(view.streamingText, "Next");
+});
+
+test("renderThreadPicker skips DOM work while the thread popover is hidden", () => {
+  let replaced = 0;
+  const view = {
+    elements: {
+      threadPopover: { hidden: true },
+      threadList: { replaceChildren() { replaced++; } },
+    },
+  };
+  SidebarView.prototype.renderThreadPicker.call(view);
+  assert.equal(replaced, 0);
 });
