@@ -3581,6 +3581,7 @@
         if (!this.closeImagePreview && preview.isConnected && !this.destroyed) preview.focus({ preventScroll: true });
       }, { once: true });
       doc.documentElement.append(dialog);
+      global.Zotero?.UIProperties?.registerRoot(dialog);
       this.imagePreviewDialog = dialog;
       dialog.showModal();
       this.closeImagePreview = dismiss;

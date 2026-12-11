@@ -46,6 +46,7 @@ interface ZoteroHost {
     getResourceAsync(path: string): Promise<string>;
   };
   DataDirectory: { dir: string };
+  UIProperties?: { registerRoot(root: Element): void };
   PreferencePanes: {
     register(options: { pluginID: string; id: string; label: string; src: string }): Promise<void>;
   };
