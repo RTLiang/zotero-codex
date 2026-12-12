@@ -62,7 +62,7 @@ When an interactive view helps explain the answer, Codex can include a chart, sl
 - Render Markdown headings, blockquotes, lists, task lists, tables, emphasis, strikethrough, links, code blocks, and common LaTeX expressions.
 - Interactive charts, sliders, and calculators can accompany ordinary explanations when they help you understand a mechanism, compare alternatives, or explore parameter changes. Generated views run locally in isolated frames, and follow-up questions include saved control state from the latest four views.
 - Follow page, section, figure, table, equation, and original-passage citations into the current PDF. Citation labels follow the answer's language. Links matching papers saved in Zotero open their local PDF or library item.
-- A new conversation is created when you send the first message. With item context enabled, its initial title uses the paper title; after the first reply, Codex uses the paper context, request, and answer to generate a short title identifying the paper's method or topic. Manually changed titles are preserved.
+- A new conversation is created when you send the first message. Its initial title uses the paper title when available. After the first reply, Codex uses the paper context, request, and answer to generate a short title identifying the paper's method or topic. Manually changed titles are preserved.
 - Each paper remembers its conversation. Switching papers returns you to the conversation you used for that paper.
 - Search recent conversations or filter the list to the current paper.
 - The main view contains the chat, with model, reasoning effort, and permissions below the composer. Open Settings for connection and display options. Skills are invoked through the `/` menu.
@@ -74,7 +74,7 @@ When an interactive view helps explain the answer, Codex can include a chart, sl
 - Choose from the models available to your Codex account and their supported reasoning efforts. Select Standard or Fast when offered by the model. While a response is running, you can choose settings for the next reply.
 - Set a default model for new chats in this plugin and refresh the model list under **Zotero Settings → Codex**.
 - Copy messages. Editing your latest message updates the conversation; editing an earlier message starts a branch so later replies remain available.
-- Choose whether to include the current paper's title, authors, date, DOI, abstract, and local PDF path.
+- Messages automatically include available paper metadata, the local PDF path and relevant PDF excerpts or the abstract.
 - Automatically load the enabled, available official OpenAI Zotero skill to search papers, read indexed text, export BibTeX, insert citation keys, or import references. Normal chat continues when the skill is unavailable.
 - Selected PDF text is attached to the next message. A new selection replaces the current selection; “Add to Codex” pins a selection so you can include several passages.
 - Stop a running response and handle command, file, and permission approvals in the sidebar.
@@ -141,7 +141,7 @@ Pushes to `main` and pull requests run syntax checks, tests, XPI builds, and arc
 
 ## Privacy and permissions
 
-Current-paper context is included by default and appears as a removable attachment. You can turn it off through the “+” menu. Metadata, the local PDF path, and selected passages are sent as application context only when you send a message. Authentication and network requests are handled by Codex CLI. Only the explicitly selected one-time login import copies `auth.json` locally into the chosen storage directory (private file permissions, no overwrite); the plugin does not parse or log its contents.
+The sidebar automatically includes the current paper in each message. The “+” menu has no switch for this. When you send a message, Codex receives available metadata, the local PDF path, relevant PDF excerpts and any selected passages. You can remove selected passages and images before sending. Authentication and network requests are handled by Codex CLI. Only the explicitly selected one-time login import copies `auth.json` locally into the chosen storage directory (private file permissions, no overwrite); the plugin does not parse or log its contents.
 
 Generated interactive views cannot access the network, local files, or Zotero APIs. Their saved control values are included with follow-up messages as application context.
 

@@ -285,7 +285,7 @@ test("does not mistake ordinary backslash text for display math", () => {
   assert.equal(Markdown.parseBlocks(String.raw`\alpha + \beta`)[0].type, "math");
 });
 
-test("updateMarkdown reuses unchanged prefix blocks and updates changed trailing blocks", () => {
+function streamingDocument() {
   function makeNode(tag) {
     return {
       tag,
@@ -335,6 +335,11 @@ test("updateMarkdown reuses unchanged prefix blocks and updates changed trailing
     createTextNode: (text) => ({ tag: "#text", text, parentNode: null }),
     createDocumentFragment: () => makeNode("#fragment"),
   };
+  return doc;
+}
+
+test("updateMarkdown reuses unchanged prefix blocks and updates changed trailing blocks", () => {
+  const doc = streamingDocument();
   const root = doc.createElement("div");
 
   Markdown.appendMarkdown(doc, root, "## Sample Heading\n\nFirst paragraph.\n\nSecond");
@@ -387,4 +392,50 @@ test("caches KaTeX renders per renderer instance without leaking across swapped 
   Markdown.appendMarkdown(doc, root, "$a+b$");
   assert.equal(secondCalls, 1);
   assert.equal(root.children[1].children[0].innerHTML, '<span class="katex-v2">a+b</span>');
+});
+
+test("incremental blocks agree with a fresh render at every character boundary", () => {
+  const doc = streamingDocument();
+  const root = doc.createElement("div");
+  const source = [
+    "Heading\n---\n\nFirst **sample**.\r\n\r\n",
+    "~~~txt\nexample\n\nstill inside\n~~~\n\n",
+    "$$x\n\n+y$$ trailing words\n\n- [ ] box\n- [x] checked\n  continuation\n\n",
+    "> quoted\n>\n> example\n\n| First | Last |\n| --- | ---: |\n| one | two |\n\n",
+    "$$x$$ $$y$$ tail\n\nend",
+  ].join("");
+  const tree = node => [node.tag, node.className, node.textContent, node.text, node.checked,
+    node.style?.textAlign, node.childNodes?.map(tree)];
+  for (let length = 1; length <= source.length; length++) {
+    const text = source.slice(0, length);
+    Markdown.updateMarkdown(doc, root, text);
+    const reference = doc.createElement("div");
+    Markdown.appendMarkdown(doc, reference, text, { static: true });
+    assert.deepEqual(tree(root), tree(reference), "prefix length " + length);
+  }
+  Markdown.updateMarkdown(doc, root, "Changed start\n\nNew paragraph");
+  assert.equal(root.childNodes.length, 2);
+  assert.equal(root.childNodes[0].childNodes[0].text, "Changed start");
+});
+
+test("streaming tables and lists keep finished rows and replace only changed rows", () => {
+  const doc = streamingDocument();
+  const root = doc.createElement("div");
+  const table = "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 |";
+  Markdown.updateMarkdown(doc, root, table);
+  const body = root.lastChild.lastChild.lastChild;
+  const [first, second] = body.childNodes;
+  Markdown.updateMarkdown(doc, root, table + " 4 |\n\n1. First\n2. Sec");
+  assert.equal(root.childNodes[0].lastChild.lastChild, body);
+  assert.equal(body.childNodes[0], first);
+  assert.notEqual(body.childNodes[1], second);
+  const list = root.lastChild;
+  const item = list.childNodes[0];
+  Markdown.updateMarkdown(doc, root, table + " 4 |\n\n1. First\n2. Second");
+  assert.equal(root.lastChild, list);
+  assert.equal(list.childNodes[0], item);
+  assert.equal(list.lastChild.childNodes[0].text, "Second");
+  Markdown.finishMarkdown(root);
+  Markdown.updateMarkdown(doc, root, "Replacement");
+  assert.equal(root.childNodes.length, 1);
 });

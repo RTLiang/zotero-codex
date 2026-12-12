@@ -184,14 +184,14 @@ test("auto naming uses the first final answer and preserves manual renames durin
   for (const manuallyRenamed of [false, true]) {
     const request = { threadID: "fixture-thread", text: "这是什么", initialName: "Document title" };
     const renamed = [];
-    let reads = 0;
     const view = {
       threads: [{ id: "fixture-thread", name: "Document title" }],
       thread: { id: "fixture-thread", name: "Document title" },
       updateThreadHeader() {}, renderThreadPicker() {},
       client: {
+        readThreadMetadata: async () => ({ name: manuallyRenamed ? "My custom title" : "Document title" }),
         readThread: async () => ({
-          name: ++reads === 2 && manuallyRenamed ? "My custom title" : "Document title",
+          name: "Document title",
           turns: [
             { items: [
               { type: "agentMessage", phase: "commentary", text: "I will read the document." },
@@ -490,7 +490,7 @@ test("invalidates every document-scoped UI state before loading a new item", () 
   assert.equal(view.elements.input.value, "");
   assert.equal(view.contextTransitioning, true);
   assert.deepEqual(calls, [
-    "pending", "space", "edit", "selections", "context", "requests", "empty",
+    "pending", "space", "edit", "selections", "requests", "empty",
     "header", "resize", "composer",
   ]);
 });
@@ -656,10 +656,10 @@ function indexedPdfFixture(t) {
 test("complete Zotero disk text is reused across fresh sidebar managers", async t => {
   const f = indexedPdfFixture(t);
   assert.deepEqual(await f.manager.getPdfText(f.context), { ...f.result, totalPages: 2 });
-  await f.manager.getPdfText(f.context);
-  assert.equal(f.reads, 2);
+  for (let i = 0; i < 4; i++) await f.manager.getPdfText(f.context);
+  assert.equal(f.reads, 1);
   assert.deepEqual(await createManager().getPdfText(f.context), { ...f.result, totalPages: 2 });
-  assert.equal(f.reads, 3);
+  assert.equal(f.reads, 2);
   assert.equal(f.calls, 0);
 });
 
@@ -671,6 +671,7 @@ test("updated Zotero text takes priority over retained plugin text", async t => 
   const updated = await f.manager.getPdfText(f.context);
   assert.equal(updated.text, f.text);
   assert.equal(f.calls, 0);
+  f.cacheStat.size++;
   global.IOUtils.readUTF8 = async () => { throw new Error("Fixture index unavailable"); };
   assert.equal(await f.manager.getPdfText(f.context), updated);
   assert.equal(f.calls, 0);
@@ -1167,4 +1168,22 @@ test("scoped current-page arithmetic and dates do not become section ranges", as
   await f.evidence("Explain section 2.1 to 2.3");
   await f.evidence("解释第2.1到2.3节");
   assert.equal(f.fullCalls, 2);
+});
+
+test("switching papers while an edit prepares PDF text never reverts the original chat", async t => {
+  const f = pdfCacheFixture(t);
+  const view = titleSendView();
+  const extraction = deferredResult();
+  view.manager.getPdfText = () => extraction.promise;
+  view.editingMessage = { mode: "revert", threadID: "existing", turnID: "last" };
+  view.threadID = "existing";
+  let reverted = false;
+  view.prepareEditedThread = async () => { reverted = true; };
+  view.isCurrentContext = epoch => epoch === view.contextEpoch;
+  const pending = SidebarView.prototype.send.call(view);
+  await nextTick();
+  view.contextEpoch++;
+  extraction.resolve(f.result);
+  await pending;
+  assert.equal(reverted, false);
 });

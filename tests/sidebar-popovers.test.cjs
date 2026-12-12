@@ -640,3 +640,20 @@ test("default reasoning and Fast save immediately for new chats and follow model
   assert.equal(effort.disabled, true);
   assert.equal(fast.disabled, true);
 });
+
+test("collapsed work history renders its body once on first expansion", () => {
+  const view = mountedView();
+  const details = view.appendProcessGroup([{ role: "activity", text: "Example", item: { type: "sample" } }]);
+  assert.equal(details.children.length, 1);
+  details.open = true;
+  details.listeners.get("toggle")();
+  assert.equal(details.children.length, 2);
+  const body = details.children[1];
+  assert.equal(body.children.length, 1);
+  details.open = false;
+  details.listeners.get("toggle")();
+  details.open = true;
+  details.listeners.get("toggle")();
+  assert.equal(details.children.length, 2);
+  assert.equal(details.children[1], body);
+});

@@ -286,8 +286,8 @@ test("discovers skills for the current working directory and sends native skill 
   assert.deepEqual(calls[0].params, { cwds: ["/fixtures"], forceReload: true });
   calls.length = 0;
   await client.startTurn({ threadID: "skills-task", text: "$pdf Explain $pdf", cwd: "/fixtures" });
-  assert.deepEqual(calls[0].params, { cwds: ["/fixtures"], forceReload: false });
-  assert.deepEqual(calls[1].params.input, [
+  assert.deepEqual(calls.map(call => call.method), ["turn/start"]);
+  assert.deepEqual(calls[0].params.input, [
     { type: "text", text: "$pdf Explain $pdf" },
     { type: "skill", name: "pdf", path: "/skills/pdf/SKILL.md" },
   ]);
@@ -598,4 +598,99 @@ test("registers the UI tool on new chats and centrally answers tool calls once f
   }
   assert.equal(written.length, 3);
   assert.deepEqual(events, []);
+});
+
+test("completion reads only the new turn and its predecessor, reloading on divergence", async t => {
+  const previous = { IOUtils: global.IOUtils, PathUtils: global.PathUtils };
+  t.after(() => Object.assign(global, previous));
+  const checked = [], requests = [];
+  global.PathUtils = require("node:path");
+  global.IOUtils = { exists: async file => { checked.push(file); return false; } };
+  const client = new CodexAppServerClient({ getPreference: () => "/fixtures/storage" });
+  client.connect = async () => client;
+  const turns = Array.from({ length: 250 }, (_, i) => ({ id: "turn-" + i, status: "completed" }));
+  const prior = { id: "sample", turns: turns.slice(0, -1) };
+  client.request = async (method, params) => {
+    if (method === "thread/read") return { thread: { id: "sample" } };
+    requests.push(params.sortDirection);
+    if (params.sortDirection === "desc") return { data: turns.slice(-params.limit).reverse() };
+    const start = Number(params.cursor), end = start + params.limit;
+    return { data: turns.slice(start, end), nextCursor: end < turns.length ? String(end) : null };
+  };
+  for (const snapshot of [prior, { ...prior, turns: [...prior.turns, { id: "turn-249", status: "inProgress" }] }]) {
+    assert.deepEqual((await client.readThread("sample", snapshot, "turn-249")).turns, turns);
+    assert.deepEqual(requests.splice(0), ["desc"]);
+    assert.deepEqual(checked.splice(0), ["/fixtures/storage/selected-text/turn-249.json"]);
+  }
+  turns[248] = { id: "different-turn" };
+  assert.deepEqual((await client.readThread("sample", prior, "turn-249")).turns, turns);
+  assert.deepEqual(requests, ["desc", ...Array(5).fill("asc")]);
+});
+
+test("history includes turns beyond page twenty and rejects repeated cursors", async () => {
+  const client = new CodexAppServerClient();
+  client.connect = async () => client;
+  let loop = false;
+  client.request = async (method, { cursor, limit }) => {
+    if (method === "thread/read") return { thread: { id: "long" } };
+    const start = Number(cursor), end = Math.min(1001, start + limit);
+    return { data: Array.from({ length: end - start }, (_, i) => ({ id: String(start + i + 1) })),
+      nextCursor: loop ? "50" : end < 1001 ? String(end) : null };
+  };
+  const { turns } = await client.readThread("long");
+  assert.equal(turns.length, 1001);
+  assert.equal(turns.at(-1).id, "1001");
+  loop = true;
+  await assert.rejects(client.readThread("long"), /cursor/);
+});
+
+test("long history lists selection files once and still validates restored text", async t => {
+  const original = { IOUtils: global.IOUtils, PathUtils: global.PathUtils };
+  t.after(() => Object.assign(global, original));
+  global.PathUtils = require("node:path").posix;
+  const directory = "/fixtures/history/selected-text";
+  const seen = [];
+  global.IOUtils = {
+    exists: async file => { seen.push(file); return file === directory; },
+    getChildren: async folder => { seen.push(folder); return [folder + "/t2.json", folder + "/t4.json"]; },
+    readJSON: async file => { seen.push(file); return { text: "Question 2", selections: [{ text: "Sample text." }] }; },
+  };
+  const client = new CodexAppServerClient({ getPreference: () => "/fixtures/history" });
+  client.connect = async () => {};
+  client.request = async (method, { cursor, limit }) => {
+    if (method === "thread/read") return { thread: { id: "sample" } };
+    const start = Number(cursor), end = start + limit;
+    return { nextCursor: end < 250 ? String(end) : null,
+      data: Array.from({ length: limit }, (_, i) => ({ id: "t" + (start + i),
+        items: [{ type: "userMessage", content: [{ type: "text", text: "Question " + (start + i) }] }] })) };
+  };
+  const entries = Protocol.flattenTurns((await client.readThread("sample")).turns);
+  assert.deepEqual(seen, [directory, directory, directory + "/t2.json", directory + "/t4.json", directory + "/t249.json"]);
+  assert.equal(entries[2].selections[0].text, "Sample text.");
+  assert.deepEqual(entries[4].selections, []);
+  global.IOUtils.getChildren = async () => { throw Error("Unavailable"); };
+  global.IOUtils.exists = async file => file === directory || file.endsWith("/t2.json");
+  assert.equal(Protocol.flattenTurns((await client.readThread("sample")).turns)[2].selections.length, 1);
+});
+
+test("skill discovery shares one directory and expires on reload, changes, timeout and disconnect", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1 });
+  const client = new CodexAppServerClient();
+  client.connect = async () => {};
+  let calls = 0;
+  client.request = async () => ({ data: [{ skills: [{ enabled: true, name: "demo", path: "sample-" + ++calls }] }] });
+  const read = async (cwd = "first", forceReload = false) => (await client.listSkills({ cwd, forceReload }))[0].path;
+  assert.deepEqual(await Promise.all([read(), read()]), ["sample-1", "sample-1"]);
+  assert.equal(await read(), "sample-1");
+  assert.equal(await read("second"), "sample-2");
+  assert.equal(await read("second", true), "sample-3");
+  client._handleMessage({ method: "skills/changed" });
+  assert.equal(await read("second"), "sample-4");
+  t.mock.timers.tick(60_001);
+  assert.equal(await read("second"), "sample-5");
+  await client.disconnect();
+  assert.equal(await read("second"), "sample-6");
+  client.request = async () => { throw new Error("Retry later"); };
+  await assert.rejects(read("second", true), /Retry later/);
+  await assert.rejects(read("second"), /Retry later/);
 });

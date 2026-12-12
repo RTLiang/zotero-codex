@@ -303,6 +303,16 @@ test("long PDFs put a matched later section before the context limit", () => {
   assert.ok(evidence.length <= 3_000);
 });
 
+test("dense matches retain late headings and cap excerpts across fragments of one page", () => {
+  const pages = [3, 1, 1, 2, 4].map(pageNumber => ({ pageNumber, text: "sample\n".repeat(100) }));
+  pages.at(-1).text += "4 Sample";
+  const evidence = Protocol.buildScopedPdfEvidence(pages, "sample", "Selected pages");
+  assert.deepEqual([...evidence.matchAll(/Excerpt, physical PDF page (\d+)/gu)].map(m => m[1]),
+    ["4", "1", "1", "2", "2"]);
+  const unknown = Protocol.buildPdfEvidence(pages[0].text, 8, "sample");
+  assert.equal(unknown.match(/Excerpt, page unavailable/gu).length, 5);
+});
+
 test("merges the live PDF selection with pinned selections without duplicates", () => {
   const selections = Protocol.mergeContextSelections(
     { text: "  Current selected paragraph  ", pageNumber: 4 },

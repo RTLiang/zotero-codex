@@ -68,6 +68,22 @@ test("completion keeps loaded media in the final answer instead of rebuilding it
   assert.equal(transcript.lastElementChild, reply, "loaded diagrams in the visible answer must stay mounted");
 });
 
+test("completion adds the saved time without replacing the streamed answer", () => {
+  const { view, transcript } = completedReply({ replyHeight: 100 });
+  const answer = { role: "assistant", text: "Sample answer" };
+  transcript.replaceChildren();
+  const node = view.appendEntry(answer, { streaming: true });
+  const times = [];
+  view.updateMessageActions = (_, entry) => times.push(entry.completedAt);
+  const saved = { ...answer, phase: "final", turnID: "turn", completedAt: 1796340000 };
+  view.renderTranscript([saved], { preserveScroll: true });
+  view.renderTranscript([{ ...saved }], { preserveScroll: true });
+  assert.equal(transcript.lastElementChild, node);
+  assert.deepEqual(times, [saved.completedAt]);
+  view.renderTranscript([{ ...saved, text: "Corrected answer" }], { preserveScroll: true });
+  assert.notEqual(transcript.lastElementChild, node);
+});
+
 test("changed nested image content is refreshed even when the caption stays the same", () => {
   const { view, transcript } = completedReply({ replyHeight: 100 });
   view.renderTranscript([{ role: "user", text: "Sample image", images: [{ url: "data:image/png;base64,AAAA" }] }]);
@@ -159,4 +175,16 @@ test("completion keeps the current chat's Fast choice without changing the defau
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(view.selectedServiceTier, "priority");
   assert.equal(defaults.get("serviceTier"), "default");
+});
+
+test("an unchanged transcript keeps actions while the previous latest prompt switches to fork", () => {
+  const { view } = completedReply({ replyHeight: 100 });
+  const entries = [{ role: "user", text: "Original", turnID: "first" }];
+  view.renderTranscript(entries);
+  const updates = [];
+  view.updateMessageActions = (_node, entry, { editMode }) => updates.push([entry.turnID, editMode]);
+  view.renderTranscript(entries, { preserveScroll: true });
+  assert.deepEqual(updates, []);
+  view.renderTranscript([...entries, { role: "user", text: "Follow-up", turnID: "second" }], { preserveScroll: true });
+  assert.deepEqual(updates, [["first", "fork"]]);
 });

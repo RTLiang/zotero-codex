@@ -4,7 +4,8 @@
   const modules = global.ZoteroCodexModules = global.ZoteroCodexModules || {};
 
   function normalizeSource(value) {
-    return String(value || "").replace(/\r\n?/gu, "\n");
+    const source = String(value || "");
+    return source.includes("\r") ? source.replace(/\r\n?/gu, "\n") : source;
   }
 
   function normalizeLatex(value) {
@@ -71,6 +72,7 @@
     let source = String(value || "").trim();
     if (source.startsWith("|")) source = source.slice(1);
     if (source.endsWith("|") && !source.endsWith("\\|")) source = source.slice(0, -1);
+    if (!source.includes("\\") && !source.includes("`")) return source.split("|").map(cell => cell.trim());
     const cells = [];
     let cell = "";
     let escaped = false;
@@ -130,14 +132,21 @@
     return Boolean(line.includes("|") && tableAlignmentRow(lines[index + 1] || ""));
   }
 
-  function parseBlocks(value) {
+  function parseBlocks(value, checkpoint = null) {
     const lines = normalizeSource(value).split("\n");
+    const originalLength = lines.length;
     const blocks = [];
     let index = 0;
 
     while (index < lines.length) {
       const line = lines[index];
       if (!line.trim()) {
+        // Only a complete top-level blank line seals the preceding blocks.
+        // Display math can insert synthetic lines after its closing delimiter.
+        if (checkpoint && index + 1 < lines.length) {
+          checkpoint.lines = index + 1 - (lines.length - originalLength);
+          checkpoint.count = blocks.length;
+        }
         index++;
         continue;
       }
@@ -245,8 +254,8 @@
         continue;
       }
 
-      const alignment = tableAlignmentRow(lines[index + 1] || "");
-      if (line.includes("|") && alignment) {
+      const alignment = line.includes("|") && tableAlignmentRow(lines[index + 1] || "");
+      if (alignment) {
         const header = splitTableRow(line);
         const rows = [];
         index += 2;
@@ -980,6 +989,35 @@
     appendInlineTokens(doc, parent, parseInlines(value), options);
   }
 
+  function appendRows(doc, parent, block, start, options) {
+    const rows = block.rows || block.items;
+    for (let index = start; index < rows.length; index++) {
+      const entry = rows[index];
+      if (block.type === "table") {
+        const row = create(doc, "tr");
+        block.header.forEach((_cell, column) => {
+          const cell = create(doc, "td");
+          cell.style.textAlign = block.alignment[column] || "left";
+          appendInlines(doc, cell, entry[column] || "", options);
+          row.append(cell);
+        });
+        parent.append(row);
+      }
+      else {
+        const item = create(doc, "li", entry.checked == null ? "" : "zcs-task-item");
+        if (entry.checked != null) {
+          const checkbox = create(doc, "input", "zcs-task-checkbox");
+          checkbox.type = "checkbox";
+          checkbox.checked = entry.checked;
+          checkbox.disabled = true;
+          item.append(checkbox);
+        }
+        appendInlines(doc, item, entry.text, options);
+        parent.append(item);
+      }
+    }
+  }
+
   function appendBlocks(doc, parent, blocks, options) {
     for (const block of blocks) {
       if (block.type === "paragraph") {
@@ -1019,18 +1057,7 @@
       else if (block.type === "list") {
         const list = create(doc, block.ordered ? "ol" : "ul", "zcs-markdown-list");
         if (block.ordered && block.start !== 1) list.start = block.start;
-        for (const entry of block.items) {
-          const item = create(doc, "li", entry.checked == null ? "" : "zcs-task-item");
-          if (entry.checked != null) {
-            const checkbox = create(doc, "input", "zcs-task-checkbox");
-            checkbox.type = "checkbox";
-            checkbox.checked = entry.checked;
-            checkbox.disabled = true;
-            item.append(checkbox);
-          }
-          appendInlines(doc, item, entry.text, options);
-          list.append(item);
-        }
+        appendRows(doc, list, block, 0, options);
         parent.append(list);
       }
       else if (block.type === "table") {
@@ -1046,16 +1073,7 @@
         });
         head.append(headRow);
         const body = create(doc, "tbody");
-        for (const row of block.rows) {
-          const tableRow = create(doc, "tr");
-          block.header.forEach((_cell, index) => {
-            const node = create(doc, "td");
-            node.style.textAlign = block.alignment[index] || "left";
-            appendInlines(doc, node, row[index] || "", options);
-            tableRow.append(node);
-          });
-          body.append(tableRow);
-        }
+        appendRows(doc, body, block, 0, options);
         table.append(head, body);
         wrapper.append(table);
         parent.append(wrapper);
@@ -1065,102 +1083,87 @@
 
   const renderedBlocks = new WeakMap();
 
-  function blockKey(block) {
-    switch (block.type) {
-      case "paragraph":
-        return `p:${block.text}`;
-      case "heading":
-        return `h${block.level}:${block.text}`;
-      case "hr":
-        return "hr";
-      case "math":
-        return `m:${block.text}`;
-      case "code":
-        return `c:${block.language}:${block.closed ? 1 : 0}:${block.text}`;
-      case "blockquote":
-        return `q:${block.children.map(blockKey).join("\u0000")}`;
-      case "list":
-        return `l:${block.ordered ? 1 : 0}:${block.start}:${block.items.map((item) =>
-          `${item.checked == null ? "n" : item.checked ? "t" : "f"}:${item.text}`).join("\u0000")}`;
-      case "table":
-        return `t:${block.alignment.join(",")}\u0000${block.header.join("\u0001")}\u0000${block.rows.map((row) =>
-          row.join("\u0001")).join("\u0002")}`;
-      default:
-        return JSON.stringify(block);
+  function sameCells(a, b) {
+    return a.length === b.length && a.every((cell, i) => cell === b[i]);
+  }
+
+  function reuseBlock(doc, node, before, block, options) {
+    if (before.type !== block.type) return false;
+    const table = block.type === "table";
+    if (block.type === "blockquote") return JSON.stringify(before) === JSON.stringify(block);
+    if (!table && block.type !== "list") {
+      return before.text === block.text && before.level === block.level
+        && before.language === block.language && before.closed === block.closed;
     }
+    if (table ? !sameCells(before.header, block.header) || !sameCells(before.alignment, block.alignment)
+      : before.ordered !== block.ordered || before.start !== block.start) return false;
+    const parent = table ? node.lastChild?.lastChild : node;
+    const old = before.rows || before.items;
+    const rows = block.rows || block.items;
+    if (parent?.childNodes?.length !== old.length) return false;
+    let kept = 0;
+    while (kept < old.length && kept < rows.length) {
+      const a = old[kept], b = rows[kept];
+      if (table ? !sameCells(a, b) : a.text !== b.text || a.checked !== b.checked) break;
+      kept++;
+    }
+    while (parent.childNodes.length > kept) parent.lastChild.remove();
+    appendRows(doc, parent, block, kept, options);
+    return true;
+  }
+
+  function appendBatch(doc, parent, blocks, options) {
+    const batch = blocks.length > 1 && doc.createDocumentFragment && !blocks.some(block =>
+      block.type === "code" && block.language.toLowerCase() === "mermaid" && block.closed && modules.DiagramFrame);
+    const target = batch ? doc.createDocumentFragment() : parent;
+    appendBlocks(doc, target, blocks, options);
+    if (batch) parent.append(target);
   }
 
   function appendMarkdown(doc, parent, value, options = {}) {
-    const blocks = parseBlocks(value);
-    const trackable = Boolean(parent && parent.childNodes);
-    const wasEmpty = trackable && parent.childNodes.length === 0;
-    const hasMermaid = blocks.some((block) =>
-      block.type === "code" && block.language.toLowerCase() === "mermaid" && block.closed && modules.DiagramFrame);
-    if (!hasMermaid && blocks.length > 1 && typeof doc.createDocumentFragment === "function") {
-      const fragment = doc.createDocumentFragment();
-      appendBlocks(doc, fragment, blocks, options);
-      parent.append(fragment);
-    }
-    else {
-      appendBlocks(doc, parent, blocks, options);
-    }
-    if (wasEmpty && parent.childNodes.length === blocks.length) {
-      const entries = new Array(blocks.length);
-      for (let i = 0; i < blocks.length; i++) {
-        entries[i] = { key: blockKey(blocks[i]), node: parent.childNodes[i] };
-      }
-      renderedBlocks.set(parent, entries);
-    }
-    else if (trackable) {
+    if (options.static || parent.childNodes?.length !== 0) {
       renderedBlocks.delete(parent);
+      appendBatch(doc, parent, parseBlocks(value), options);
+      return;
     }
+    renderTail(doc, parent, normalizeSource(value), options);
+  }
+
+  function renderTail(doc, parent, source, options, previous) {
+    let offset = previous?.prefix.length || 0;
+    const base = previous?.base || 0;
+    const checkpoint = { lines: 0, count: 0 };
+    const blocks = parseBlocks(source.slice(offset), checkpoint);
+    let kept = 0;
+    while (kept < blocks.length && kept < (previous?.tail.length || 0)) {
+      const { block, node } = previous.tail[kept];
+      if (node !== parent.childNodes[base + kept] || !reuseBlock(doc, node, block, blocks[kept], options)) break;
+      kept++;
+    }
+    while (parent.childNodes.length > base + kept) parent.lastChild.remove();
+    appendBatch(doc, parent, blocks.slice(kept), options);
+    if (parent.childNodes.length !== base + blocks.length) {
+      renderedBlocks.delete(parent);
+      return;
+    }
+    for (let i = 0; i < checkpoint.lines; i++) offset = source.indexOf("\n", offset) + 1;
+    const sealed = base + checkpoint.count;
+    const tail = blocks.slice(checkpoint.count).map((block, i) => ({ block, node: parent.childNodes[sealed + i] }));
+    renderedBlocks.set(parent, { base: sealed, prefix: source.slice(0, offset), tail,
+      anchor: parent.childNodes[sealed - 1] });
   }
 
   function updateMarkdown(doc, parent, value, options = {}) {
-    const blocks = parseBlocks(value);
+    const source = normalizeSource(value);
     const prev = renderedBlocks.get(parent);
-    if (prev && parent?.childNodes && parent.childNodes.length === prev.length) {
-      let prefix = 0;
-      const nextEntries = [];
-      while (prefix < prev.length && prefix < blocks.length) {
-        const key = blockKey(blocks[prefix]);
-        if (prev[prefix].key !== key || parent.childNodes[prefix] !== prev[prefix].node) break;
-        nextEntries.push(prev[prefix]);
-        prefix++;
-      }
-      while (parent.childNodes.length > prefix) {
-        parent.lastChild.remove();
-      }
-      if (prefix < blocks.length) {
-        const tail = blocks.slice(prefix);
-        const hasMermaid = tail.some((block) =>
-          block.type === "code" && block.language.toLowerCase() === "mermaid" && block.closed && modules.DiagramFrame);
-        if (!hasMermaid && tail.length > 1 && typeof doc.createDocumentFragment === "function") {
-          const fragment = doc.createDocumentFragment();
-          appendBlocks(doc, fragment, tail, options);
-          parent.append(fragment);
-        }
-        else {
-          appendBlocks(doc, parent, tail, options);
-        }
-        if (parent.childNodes.length === blocks.length) {
-          for (let i = 0; i < tail.length; i++) {
-            nextEntries.push({ key: blockKey(tail[i]), node: parent.childNodes[prefix + i] });
-          }
-          renderedBlocks.set(parent, nextEntries);
-          return;
-        }
-        renderedBlocks.delete(parent);
-        return;
-      }
-      renderedBlocks.set(parent, nextEntries);
+    if (prev && parent.childNodes.length === prev.base + prev.tail.length &&
+        (!prev.base || parent.childNodes[prev.base - 1] === prev.anchor) && source.slice(0, prev.prefix.length) === prev.prefix) {
+      renderTail(doc, parent, source, options, prev);
       return;
     }
-    if (typeof parent?.replaceChildren === "function") parent.replaceChildren();
-    else if (parent?.childNodes) {
-      while (parent.lastChild) parent.lastChild.remove();
-    }
-    appendMarkdown(doc, parent, value, options);
+    if (parent.replaceChildren) parent.replaceChildren();
+    else while (parent.lastChild) parent.lastChild.remove();
+    appendMarkdown(doc, parent, source, options);
   }
 
   const exported = {
@@ -1175,6 +1178,7 @@
     latexToText,
     appendMarkdown,
     updateMarkdown,
+    finishMarkdown: parent => renderedBlocks.delete(parent),
   };
 
   modules.Markdown = exported;

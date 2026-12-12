@@ -37,6 +37,7 @@
       { name: "research", displayName: "Research", description: "Investigate a question with primary sources", path: "/skills/research/SKILL.md" },
       { name: "Zotero", displayName: "Zotero", description: "Search your library and read paper context", path: "/skills/zotero/SKILL.md" }],
     listThreads: async () => [...threads.values()].map((thread) => ({ ...thread, label: thread.name, timestamp: thread.updatedAt * 1000 })),
+    readThreadMetadata: async (id) => ({ id, name: threads.get(id)?.name }),
     readThread: async (id) => structuredClone(threads.get(id)),
     startThread: async ({ cwd }) => {
       const thread = { id: `preview-${++next}`, name: "New chat", cwd, turns: [], updatedAt: Date.now() / 1000 };

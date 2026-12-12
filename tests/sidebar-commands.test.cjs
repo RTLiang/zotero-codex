@@ -45,8 +45,12 @@ test("slash menu filters skills and supports keyboard selection and dismissal", 
   assert.deepEqual(view.commandMatches.map((entry) => entry.name), ["pdf", "research"]);
   let prevented = 0;
   const key = (value) => view.handleCommandKey({ key: value, preventDefault: () => prevented++, stopPropagation() {} });
+  const nextRow = view.elements.commandMenu.children[1];
   assert.equal(key("ArrowDown"), true);
   assert.equal(view.commandIndex, 1);
+  assert.equal(view.elements.commandMenu.children[1], nextRow);
+  assert.equal(nextRow.attributes["aria-selected"], "true");
+  assert.equal(view.elements.input.attributes["aria-activedescendant"], nextRow.id);
   assert.equal(key("Tab"), true);
   assert.equal(view.elements.input.value, "$research ");
   assert.equal(view.elements.commandMenu.hidden, true);
@@ -122,6 +126,38 @@ test("late skill discovery cannot populate the next document's menu", async () =
   assert.deepEqual(await concurrent, []);
   assert.deepEqual(view.skills, []);
   assert.equal(view.skillsLoaded, false);
+});
+
+test("a failed skill lookup waits for another user action before retrying", async () => {
+  const view = viewFor();
+  view.elements.input.value = "/skills";
+  let calls = 0;
+  const errors = [];
+  view.showError = error => errors.push(error.message);
+  view.client = { listSkills: async () => {
+    if (++calls === 1) throw new Error("Unavailable");
+    return [{ name: "sample" }];
+  } };
+  await view.refreshSkills({ forceReload: true });
+  assert.deepEqual(errors, ["Unavailable"]);
+  assert.equal(calls, 1);
+  view.updateCommandMenu();
+  await view.skillLoadPromise;
+  assert.equal(calls, 2);
+  assert.equal(view.commandMatches[0].name, "sample");
+});
+
+test("a hidden menu ignores skill results from before a catalog change", async () => {
+  const view = viewFor();
+  let finish;
+  view.client = { listSkills: () => new Promise(resolve => { finish = resolve; }) };
+  const loading = view.refreshSkills({ forceReload: true });
+  view._handleClientEvent({ type: "notification", method: "skills/changed" });
+  finish([{ name: "obsolete" }]);
+  await loading;
+  assert.equal(view.skillsLoading, false);
+  assert.equal(view.skillsLoaded, false);
+  assert.deepEqual(view.skills, []);
 });
 
 test("permission controls persist and update other views without changing active turns", () => {

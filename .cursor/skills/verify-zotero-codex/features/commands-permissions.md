@@ -7,7 +7,7 @@ Users open permission or model controls from the composer footer or local slash 
 - `permission-button` opens and closes the bottom permission dialog.
 - `permission-command` opens that dialog through `/approvals` and consumes the command without sending a turn.
 - `permission-save` uses the same button/list control as Model and reasoning for approval policy, reviewer and file access. Choices persist and leave the permission panel open. Network access uses a checkbox.
-- `command-menu` filters commands/skills and supports ArrowUp, ArrowDown, Enter, Tab and Escape.
+- `command-menu` filters commands/skills and supports ArrowUp, ArrowDown, Enter, Tab and Escape. Arrow keys move the active option within the existing list. After a skill lookup fails, another user action can retry it.
 - `model-choice` selects an account-supported model, reasoning effort and speed for the current chat through the bottom button or `/model`, leaving settings-page defaults intact. New chats start with those defaults. Fast is available only when the selected model advertises the `priority` service tier.
 
 ## How to get to it (user POV)

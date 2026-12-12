@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 global.ZoteroCodexModules = {
-  InteractiveUI: require("../content/interactive-ui.js"), Protocol: require("../content/protocol.js"), CodexClient: { getHomeDirectory: () => "/tmp" }, Markdown: require("../content/markdown.js"),
+  InteractiveUI: require("../content/interactive-ui.js"), Protocol: require("../content/protocol.js"), CodexClient: { getHomeDirectory: () => "/tmp", clientError: id => new Error(id) }, Markdown: require("../content/markdown.js"),
 };
 require("../content/localization.js");
 require("../content/sidebar.js");
@@ -420,4 +420,109 @@ test("renderThreadPicker skips DOM work while the thread popover is hidden", () 
   };
   SidebarView.prototype.renderThreadPicker.call(view);
   assert.equal(replaced, 0);
+});
+
+test("transient history failures preserve paper bindings during startup and refresh", async () => {
+  const { client, manager } = session();
+  const view = viewFor(manager, "");
+  manager.setPaperThread(view.context, "A");
+  client.readThread = async () => { throw new Error("Temporary timeout"); };
+  client.listThreads = async () => [];
+  const errors = [];
+  view.showError = error => errors.push(error.message);
+  await SidebarView.prototype.activatePaperConversation.call(view);
+  await SidebarView.prototype.refreshThreads.call(view, { reloadCurrent: true });
+  assert.deepEqual(errors, ["Temporary timeout", "Temporary timeout"]);
+  assert.equal(manager.getPaperThread(view.context), "A");
+  client.readThread = async id => ({ id, turns: [] });
+  await SidebarView.prototype.refreshThreads.call(view);
+  assert.equal(view.thread.id, "A");
+});
+
+test("completion skips hidden catalogs and preserves the existing conversation for incremental reads", async () => {
+  const { client, manager } = session();
+  const view = viewFor(manager);
+  const prior = view.thread;
+  const reads = [];
+  let lists = 0;
+  view.elements.threadPopover = { hidden: true };
+  view.refreshThreads = async () => { lists++; };
+  client.readThread = async (...args) => { reads.push(args); return prior; };
+  for (const hidden of [true, false]) {
+    view.elements.threadPopover.hidden = hidden;
+    client.emit("turn/completed", { threadId: "A", turn: { id: "completed" } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(reads.pop(), ["A", prior, "completed"]);
+    assert.equal(lists, hidden ? 0 : 1);
+  }
+});
+
+test("pending image reads cannot cross conversations or exceed the combined limit", async () => {
+  const { manager } = session();
+  const view = viewFor(manager);
+  const pending = [];
+  view.doc.defaultView = { FileReader: class {
+    addEventListener(name, callback) { this[name] = callback; }
+    readAsDataURL() { this.result = "data:image/png;base64,AAAA"; pending.push(this.load); }
+  } };
+  const add = () => SidebarView.prototype.addImageFiles.call(view, [{ type: "image/png", size: 3 }]);
+  const late = add();
+  await view.selectThread("B");
+  await view.selectThread("A");
+  pending.shift()();
+  await late;
+  assert.equal(view.images.length, 0);
+  view.images = Array(9).fill({});
+  const errors = [];
+  view.showError = error => errors.push(error.message);
+  const both = [add(), add()];
+  pending.forEach(done => done());
+  await Promise.all(both);
+  assert.equal(view.images.length, 10);
+  assert.deepEqual(errors, ["zotero-codex-error-image-count"]);
+});
+
+test("one completion shares history across naming and all views without caching a later refresh", async () => {
+  const { client, manager } = session();
+  const first = viewFor(manager);
+  viewFor(manager);
+  let reads = 0;
+  client.readThread = async id => { reads++; return { id, name: "Renamed sample", turns: [] }; };
+  manager.trackTurn("A", { turnID: "one", titleRequest: { threadID: "A", initialName: "Sample" } });
+  client.emit("turn/completed", { threadId: "A", turn: { id: "one" } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1);
+  await first.selectThread("A");
+  assert.equal(reads, 2);
+});
+
+test("the selected paper filter issues just one matching history query", async () => {
+  const { client, manager } = session();
+  const view = viewFor(manager);
+  view.context.pdfPath = "/fixtures/paper/file.pdf";
+  manager.setPaperThread(view.context, "A");
+  const calls = [];
+  client.listThreads = async (limit, options) => { calls.push([limit, options]); return []; };
+  for (const on of [true, false]) {
+    manager.setPreference("paperOnlyChats", on);
+    await SidebarView.prototype.refreshThreads.call(view);
+  }
+  assert.deepEqual(calls, [[500, { cwd: "/fixtures/paper" }], [500, {}]]);
+});
+
+test("only completed turn objects are reused, regardless of matching IDs", async () => {
+  const { client, manager } = session();
+  const view = viewFor(manager);
+  const turns = ["completed", "inProgress"].map(status => ({ id: status, status,
+    items: [{ type: "agentMessage", text: "Original" }] }));
+  client.readThread = async id => ({ id, turns });
+  await view.selectThread("A");
+  const first = view.entries;
+  turns[1].items[0].text = "Changed";
+  await view.selectThread("A", { preserveScroll: true });
+  assert.equal(first[0], view.entries[0]);
+  assert.equal(view.entries[1].text, "Changed");
+  turns[0] = { ...turns[0], items: [{ type: "agentMessage", text: "Revised" }] };
+  await view.selectThread("A");
+  assert.equal(view.entries[0].text, "Revised");
 });

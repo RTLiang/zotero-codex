@@ -8,11 +8,11 @@ Users attach images, view rendered Markdown and LaTeX, and enlarge attached or g
 - `mermaid-canvas` opens a rendered Mermaid diagram in a local SVG preview. Drag with the hand cursor or move two fingers to pan; pinch or Ctrl/Cmd+wheel zooms around the pointer. Toolbar zoom stays centered on the viewport; Fit or double-click recenters the complete diagram. Canvas clicks do not dismiss it.
 - `image-enlarge` opens attached/generated images and closes with Escape, background click or the close button.
 - `image-generate` prepares the `$imagegen` token from the + menu; sending a suitable request can invoke image generation.
-- `message-render` displays Markdown, code, tables and mathematical notation in a real response.
+- `message-render` displays Markdown, code, tables and mathematical notation in a real response. Check that finished table rows remain stable during streaming and that reopening the chat preserves the rendered content.
 - `math-output` requires Markdown LaTeX in model explanations: `$...$` inline and `$$...$$` on separate lines for display equations, including variable references. New, resumed and forked chats receive the same instruction; existing replies are not rewritten.
 - `pdf-reference-jump` navigates explicit Markdown citations to figures, tables, equations, sections and physical pages. Current-PDF fragments target the attached paper; absolute source URLs matching another saved paper use that paper's PDF and its explicit locator. A `#page=N&quote=URI-encoded-original-text` target locates an exact passage in the current PDF. Plain-text locators and quotations remain text, including quotations beside a numbered section.
 - `local-file-output` renders exact absolute-path Markdown links to generated local deliverables. Clicking uses Zotero’s file launcher, or reveals the file when the host has no file-launch API.
-- `activity-display` toggles tool/file/reasoning activity details separately from final replies.
+- `activity-display` toggles tool/file/reasoning activity details separately from final replies. Expand a collapsed group twice and verify its steps appear only once.
 
 ## How to get to it (user POV)
 

@@ -797,3 +797,45 @@ test("a section bookmark may end its number with a period", async () => {
     view => view.openPdfReference({ sectionNumber: "4.6.1" }));
   assert.deepEqual(navigation, [{ dest: "section.4.6.1" }]);
 });
+
+test("captions and section headings reuse page reads per open PDF", async () => {
+  let reads = 0;
+  const doc = {
+    numPages: 120, getPage: async () => ({}),
+    async getPageData({ pageIndex }) {
+      reads++;
+      return { chars: nativeTextLine(["Fig. 1 Sample", "Table 2 Example", "4 Example heading"][pageIndex] || "Body text") };
+    },
+  };
+  const { navigation } = await withReader(doc, async view => {
+    await view.openPdfReference({ query: "Figure 1" });
+    assert.equal(reads, 1);
+    await view.openPdfReference({ query: "Table 2" });
+    assert.equal(reads, 2);
+    await view.openPdfReference({ sectionNumber: "4" });
+  });
+  assert.deepEqual(navigation.map(n => n.position.pageIndex), [0, 1, 2]);
+  assert.equal(reads, 120);
+  await withReader({ ...doc }, view => view.openPdfReference({ query: "Figure 1" }));
+  assert.equal(reads, 121);
+});
+
+test("tagged lookups share pending pages, stop at the first match and retry failed reads", async () => {
+  const reads = [];
+  const doc = {
+    numPages: 100,
+    async getPage(number) {
+      reads.push(number);
+      if (reads.length === 1) throw new Error("Temporary page error");
+      return { getStructTree: async () => ({ role: "Figure", alt: "Fig. " + number, bbox: [1, 2, 3, 4] }) };
+    },
+  };
+  await withReader(doc, async view => {
+    const find = n => view.findTaggedRegion(doc, "figure", new RegExp(" " + n + "$"));
+    assert.equal((await find(2)).pageIndex, 1);
+    const [first, third] = await Promise.all([find(1), find(3)]);
+    assert.equal(first.pageIndex, 0);
+    assert.equal(third.pageIndex, 2);
+  });
+  assert.deepEqual(reads, [1, 2, 1, 3]);
+});

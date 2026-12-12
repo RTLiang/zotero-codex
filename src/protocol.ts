@@ -714,9 +714,14 @@ interface ProtocolModule {
     if (!pages.some(page => page.text.trim())) {
       return `${header} No searchable text was extracted from the requested pages. Use local PDF/OCR tools on those physical pages if needed; this does not establish that the entire document is scanned or empty.`;
     }
-    const complete = [header, ...pages.map(page => `PDF text, physical PDF page ${page.pageNumber}:\n${page.text.trim()}`)].join("\n\n");
-    if (complete.length <= 3000) return complete;
-    return `${header}\nOnly relevant excerpts follow. Other inspected text is omitted to fit the context limit.\n\n${selectPdfEvidence(pages, question)}`.slice(0, 3000);
+    let complete = header;
+    for (const page of pages) {
+      complete += `\n\nPDF text, physical PDF page ${page.pageNumber}:\n${page.text.trim()}`;
+      if (complete.length > 3000) {
+        return `${header}\nOnly relevant excerpts follow. Other inspected text is omitted to fit the context limit.\n\n${selectPdfEvidence(pages, question)}`.slice(0, 3000);
+      }
+    }
+    return complete;
   }
 
   function selectPdfEvidence(pages: { text: string; pageNumber: number | null }[], question: unknown): string {
@@ -730,10 +735,16 @@ interface ProtocolModule {
     const queryTerms = [...new Set(terms)];
     const termCount = queryTerms.length;
     const headings: string[] = [];
-    const matches: { page: number | null; lines: string[]; lineIndex: number; score: number }[] = [];
+    type Match = { page: number | null; lines: string[]; lineIndex: number; score: number };
+    const matches: Match[] = [];
+    const rank = (a: Match, b: Match) => b.score - a.score || (a.page ?? 0) - (b.page ?? 0) || a.lineIndex - b.lineIndex;
     for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
       const { text: page, pageNumber } = pages[pageIndex]!;
+      if (!termCount && headings.length >= 80) break;
       const lines = page.split(/\r?\n/u);
+      // At most two excerpts from a physical page can enter the final five.
+      const limit = pageNumber === null ? 5 : 2;
+      const best: Match[] = [];
       for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
         const trimmed = lines[lineIndex]!.trim();
         if (!trimmed) continue;
@@ -752,30 +763,34 @@ interface ProtocolModule {
           if (lower.includes(queryTerms[termIndex]!)) hits++;
         }
         if (hits === 0) continue;
-        matches.push({
-          page: pageNumber,
-          lines,
-          lineIndex,
-          score: hits * 10 + (heading ? 100 : 0),
-        });
+        const score = hits * 10 + (heading ? 100 : 0);
+        if (best.length === limit && score <= best[limit - 1]!.score) continue;
+        best.push({ page: pageNumber, lines, lineIndex, score });
+        best.sort(rank);
+        if (best.length > limit) best.pop();
       }
-    }
-    matches.sort((a, b) => b.score - a.score || (a.page ?? 0) - (b.page ?? 0) || a.lineIndex - b.lineIndex);
-    const selected: { page: number | null; excerpt: string }[] = [];
-    const pageCounts = new Map<number | null, number>();
-    for (const match of matches) {
-      if (match.page !== null && (pageCounts.get(match.page) || 0) >= 2) continue;
-      const excerpt = match.lines.slice(Math.max(0, match.lineIndex - 1), Math.min(match.lines.length, match.lineIndex + 12))
-        .join("\n").trim().slice(0, 1500);
-      selected.push({ page: match.page, excerpt });
-      pageCounts.set(match.page, (pageCounts.get(match.page) || 0) + 1);
-      if (selected.length === 5) break;
+      if (best.length) {
+        matches.push(...best);
+        matches.sort(rank);
+        // Scoped ranges may contribute multiple fragments of the same page.
+        if (pageNumber !== null) {
+          let count = 0;
+          for (let i = 0; i < matches.length; i++) {
+            if (matches[i]!.page === pageNumber && ++count > limit) matches.splice(i--, 1);
+          }
+        }
+        if (matches.length > 5) matches.length = 5;
+      }
     }
     const result = [pages[0]?.pageNumber === null
       ? "Zotero PDF text without reliable page boundaries. Physical page numbers are unavailable. Verify locations in the local PDF before citing pages."
       : "PDF text extracted by Zotero. Page numbers below are physical PDF pages."];
-    if (selected.length) {
-      result.push(...selected.map(match => `Excerpt, ${location(match.page)}:\n${match.excerpt}`));
+    if (matches.length) {
+      for (const match of matches) {
+        const excerpt = match.lines.slice(Math.max(0, match.lineIndex - 1), match.lineIndex + 12)
+          .join("\n").trim().slice(0, 1500);
+        result.push(`Excerpt, ${location(match.page)}:\n${excerpt}`);
+      }
     }
     else {
       result.push(`Opening text, ${location(pages[0]!.pageNumber)}:\n${pages[0]!.text.trim().slice(0, 1800)}`);

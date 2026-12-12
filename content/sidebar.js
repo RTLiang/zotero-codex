@@ -899,8 +899,10 @@
     return formatter.format(date);
   }
 
-  function appendMarkdown(doc, parent, value, openPdfReference = null, paperContext = null, openDiagramPreview = null) {
-    Markdown.appendMarkdown(doc, parent, value, {
+  function appendMarkdown(doc, parent, value, openPdfReference = null, paperContext = null, openDiagramPreview = null, streaming = false) {
+    const render = streaming ? Markdown.updateMarkdown : Markdown.appendMarkdown;
+    render(doc, parent, value, {
+      static: !streaming,
       openTarget: (target, label) => openMarkdownTarget(target, label, openPdfReference),
       openPdfReference: paperContext?.attachmentID ? openPdfReference : null,
       resolveLink: (target, label) => resolvePaperLink(target, paperContext, label),
@@ -920,19 +922,15 @@
     const content = view.streamingContentNode || view.streamingNode.querySelector?.(".zcs-message-content");
     if (!content) return;
     view.streamingContentNode = content;
-    updateMarkdown(view.doc, content, view.streamingText,
+    appendMarkdown(view.doc, content, view.streamingText,
       (reference, attachmentID) => view.openPdfReference(reference, attachmentID),
-      view.context, (source, opener) => view.openDiagramPreview(source, opener));
-    const record = view.transcriptEntries?.get(view.streamingNode);
-    if (record) {
-      record.entry.text = view.streamingText;
-      record.signature = "";
-    }
+      view.context, (source, opener) => view.openDiagramPreview(source, opener), true);
   }
 
   function resetStreamingState(view, { flush = false } = {}) {
-    if (flush) flushStreamingRender(view);
+    if (flush && view.streamingFrame) flushStreamingRender(view);
     else cancelStreamingFrame(view);
+    if (view.streamingContentNode) Markdown.finishMarkdown?.(view.streamingContentNode);
     view.streamingText = "";
     view.streamingNode = null;
     view.streamingContentNode = null;
@@ -940,19 +938,50 @@
     view.streamingPhase = "final";
   }
 
-  function updateMarkdown(doc, parent, value, openPdfReference = null, paperContext = null, openDiagramPreview = null) {
-    const options = {
-      openTarget: (target, label) => openMarkdownTarget(target, label, openPdfReference),
-      openPdfReference: paperContext?.attachmentID ? openPdfReference : null,
-      resolveLink: (target, label) => resolvePaperLink(target, paperContext, label),
-      openDiagramPreview,
-    };
-    if (typeof Markdown.updateMarkdown === "function") {
-      Markdown.updateMarkdown(doc, parent, value, options);
-      return;
+  // Incremental history reuses completed turn objects. A reload returns new
+  // objects even when a turn ID stays the same.
+  const completedEntries = new WeakMap();
+
+  function transcriptForTurns(turns) {
+    if (!Array.isArray(turns)) return [];
+    const entries = [];
+    for (const turn of turns) {
+      let messages = completedEntries.get(turn);
+      if (!messages) {
+        messages = Protocol.flattenTurns([turn]);
+        if (turn?.status === "completed") completedEntries.set(turn, messages);
+      }
+      for (const entry of messages) entries.push(entry);
     }
-    parent.replaceChildren();
-    Markdown.appendMarkdown(doc, parent, value, options);
+    return entries;
+  }
+
+  // The manager and all views receive the same notification object. Share only
+  // that completion's read, never a later manual refresh or another turn.
+  const completionReads = new WeakMap();
+
+  function readConversation(client, threadID, previous, completion) {
+    if (completion?.threadId !== threadID || !completion?.turn?.id) return client.readThread(threadID);
+    if (!completionReads.has(completion)) {
+      completionReads.set(completion, client.readThread(threadID, previous, completion.turn.id));
+    }
+    return completionReads.get(completion);
+  }
+
+  const pdfLocatorPages = new WeakMap();
+  const taggedPdfRegions = new WeakMap();
+
+  function cachedPdfPage(cache, pdfDocument, pageIndex, readPage, iframeWindow) {
+    let pages = cache.get(pdfDocument);
+    if (!pages) cache.set(pdfDocument, pages = new Map());
+    if (!pages.has(pageIndex)) {
+      const pending = readPage(pdfDocument, pageIndex, iframeWindow).catch(error => {
+        pages.delete(pageIndex);
+        throw error;
+      });
+      pages.set(pageIndex, pending);
+    }
+    return pages.get(pageIndex);
   }
 
   class SidebarView {
@@ -966,7 +995,6 @@
       this.setSectionSummary = props.setSectionSummary;
       this.sectionSummaryRevision = 0;
       this.context = null;
-      this.taggedPdfIndex = null;
       this.threadID = "";
       this.thread = null;
       this.threads = [];
@@ -1398,7 +1426,6 @@
           this.manager.setPreference("paperOnlyChats", paperOnlyCheckbox.checked);
           this.threadListLimit = THREAD_LIST_BATCH_SIZE;
           threadList.scrollTop = 0;
-          this.renderThreadPicker();
           void this.refreshThreads();
         },
         refresh: () => {
@@ -1690,7 +1717,6 @@
       }
       if (willOpen && name === "threads") {
         this.threadListLimit = THREAD_LIST_BATCH_SIZE;
-        this.renderThreadPicker();
         void this.refreshThreads();
         global.setTimeout(() => this.elements.threadSearch.focus(), 0);
       }
@@ -1850,6 +1876,7 @@
       this.skillLoadPromise = this.client.listSkills({ cwd, forceReload }).then((skills) => {
         if (serial !== this.skillsLoadSerial || this.destroyed || cwd !== this.skillDirectory()) return [];
         this.skills = skills;
+        this.skillsLoaded = true;
         return skills;
       }).catch((error) => {
         if (!this.destroyed && serial === this.skillsLoadSerial && cwd === this.skillDirectory()) {
@@ -1859,8 +1886,7 @@
       }).finally(() => {
         if (!this.destroyed && serial === this.skillsLoadSerial) {
           this.skillsLoading = false;
-          this.skillsLoaded = cwd === this.skillDirectory();
-          this.updateCommandMenu();
+          this.updateCommandMenu({ loadSkills: cwd !== this.skillDirectory() });
         }
       });
       return this.skillLoadPromise;
@@ -1873,7 +1899,7 @@
       this.elements.input.removeAttribute("aria-activedescendant");
     }
 
-    updateCommandMenu() {
+    updateCommandMenu({ loadSkills = true } = {}) {
       const menu = this.elements.commandMenu;
       const text = this.elements.input.value.trimStart();
       const skillsOnly = text.match(/^\/skills(?:\s+(.*))?$/iu);
@@ -1911,7 +1937,7 @@
       this.elements.input.setAttribute("aria-expanded", "true");
       if (entries.length) this.elements.input.setAttribute("aria-activedescendant", `${menu.id}-${this.commandIndex}`);
       else this.elements.input.removeAttribute("aria-activedescendant");
-      if (!this.skillsLoading && (this.skillsCwd !== this.skillDirectory() || !this.skillsLoaded)) {
+      if (loadSkills && !this.skillsLoading && (this.skillsCwd !== this.skillDirectory() || !this.skillsLoaded)) {
         void this.refreshSkills();
       }
     }
@@ -1937,9 +1963,13 @@
       if (["ArrowDown", "ArrowUp"].includes(event.key) && this.commandMatches.length) {
         event.preventDefault();
         const direction = event.key === "ArrowDown" ? 1 : -1;
+        const rows = this.elements.commandMenu.children;
+        rows[this.commandIndex].setAttribute("aria-selected", "false");
         this.commandIndex = (this.commandIndex + direction + this.commandMatches.length) % this.commandMatches.length;
-        this.updateCommandMenu();
-        this.elements.commandMenu.children[this.commandIndex]?.scrollIntoView({ block: "nearest" });
+        const row = rows[this.commandIndex];
+        row.setAttribute("aria-selected", "true");
+        this.elements.input.setAttribute("aria-activedescendant", row.id);
+        row.scrollIntoView({ block: "nearest" });
         return true;
       }
       if (this.commandMatches.length && ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab")) {
@@ -2220,7 +2250,6 @@
       this.cancelEdit({ clearInput: true, focus: false });
       this.elements.input.value = "";
       this.renderSelections();
-      this.renderContextAttachment();
       this.renderRequests();
       this.renderEmpty("", "");
       this.updateThreadHeader();
@@ -2298,72 +2327,70 @@
       if (this.destroyed || epoch !== this.contextEpoch || item !== this.item) return null;
       this.context = context;
       this.renderSelections();
-      this.renderContextAttachment();
       return context;
     }
 
-    async getTaggedPdfRegions(internal) {
-      const pdfDocument = internal?._primaryView?._iframeWindow
-        ?.PDFViewerApplication?.pdfDocument;
-      if (!pdfDocument?.getPage) return [];
-      if (this.taggedPdfIndex?.document !== pdfDocument) {
-        const promise = (async () => {
-          const regions = [];
-          for (let pageIndex = 0; pageIndex < pdfDocument.numPages; pageIndex++) {
-            let tree;
-            try {
-              const page = await pdfDocument.getPage(pageIndex + 1);
-              tree = await page.getStructTree?.();
-            }
-            catch (_) {
-              continue;
-            }
-            if (!tree) continue;
-            const visit = (node) => {
-              if (!node || typeof node !== "object") return;
-              const role = String(node.role || "").toLowerCase();
-              const label = [node.alt, node.title].find((value) => typeof value === "string");
-              const bbox = node.bbox;
-              if ((role === "figure" || role === "table") && label &&
-                  Array.isArray(bbox) && bbox.length === 4 &&
-                  bbox.every(Number.isFinite) && bbox[0] < bbox[2] && bbox[1] < bbox[3]) {
-                regions.push({ role, label, pageIndex, bbox: Array.from(bbox) });
-              }
-              for (const child of node.children || []) visit(child);
-            };
-            visit(tree);
-          }
-          return regions;
-        })();
-        this.taggedPdfIndex = { document: pdfDocument, promise };
-      }
-      return this.taggedPdfIndex.promise;
+    async readTaggedRegions(pdfDocument, pageIndex) {
+      const page = await pdfDocument.getPage(pageIndex + 1);
+      const regions = [];
+      const visit = (node) => {
+        if (!node || typeof node !== "object") return;
+        const role = String(node.role || "").toLowerCase();
+        const label = [node.alt, node.title].find(value => typeof value === "string");
+        const bbox = node.bbox;
+        if ((role === "figure" || role === "table") && label &&
+            Array.isArray(bbox) && bbox.length === 4 &&
+            bbox.every(Number.isFinite) && bbox[0] < bbox[2] && bbox[1] < bbox[3]) {
+          regions.push({ role, label, pageIndex, bbox: Array.from(bbox) });
+        }
+        for (const child of node.children || []) visit(child);
+      };
+      visit(await page.getStructTree?.());
+      return regions;
     }
 
-    async getNativePdfTextLines(pdfDocument, pageIndex, iframeWindow) {
+    async findTaggedRegion(pdfDocument, role, labelPattern) {
+      if (!pdfDocument?.getPage) return null;
+      for (let pageIndex = 0; pageIndex < pdfDocument.numPages; pageIndex++) {
+        let regions;
+        try {
+          regions = await cachedPdfPage(taggedPdfRegions, pdfDocument, pageIndex, this.readTaggedRegions);
+        }
+        catch (_) { continue; }
+        const match = regions.find(region => region.role === role && labelPattern.test(region.label));
+        if (match) return match;
+      }
+      return null;
+    }
+
+    async readPdfLocatorLines(pdfDocument, pageIndex, iframeWindow) {
       const utils = global.Cu || global.Components?.utils;
       const options = utils?.cloneInto && iframeWindow
         ? utils.cloneInto({ pageIndex }, iframeWindow) : { pageIndex };
       const { chars = [] } = await pdfDocument.getPageData(options);
       const lines = [];
-      let line = [];
-      const finish = () => {
-        const rects = line.map(char => char.rect).filter(rect =>
-          Array.isArray(rect) && rect.length === 4 && rect.every(Number.isFinite));
-        if (rects.length) lines.push({
-          text: line.map(char => `${char.u || char.c || ""}${char.spaceAfter ? " " : ""}`).join(""),
+      let start = 0;
+      for (let i = 0; i < chars.length; i++) {
+        if (!chars[i].lineBreakAfter && !chars[i].paragraphBreakAfter && i + 1 < chars.length) continue;
+        const line = chars.slice(start, i + 1);
+        start = i + 1;
+        const text = line.map(char => `${char.u || char.c || ""}${char.spaceAfter ? " " : ""}`).join("");
+        // Only captions and headings need coordinates for subsequent lookups.
+        if (!/^\s*(?:fig|table|图|表|section|\d|[ivx]|approach|method|方法)/iu.test(text)) continue;
+        const rect = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const char of line) {
+          const box = char.rect;
+          if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) continue;
+          rect[0] = Math.min(rect[0], box[0]);
+          rect[1] = Math.min(rect[1], box[1]);
+          rect[2] = Math.max(rect[2], box[2]);
+          rect[3] = Math.max(rect[3], box[3]);
+        }
+        if (Number.isFinite(rect[0])) lines.push({
+          text, rect, fontSize: line[0].fontSize || 0,
           bold: Boolean(line[0].bold || /bold|medi|demi|black/iu.test(line[0].fontName || "")),
-          fontSize: line[0].fontSize || 0,
-          rect: [Math.min(...rects.map(rect => rect[0])), Math.min(...rects.map(rect => rect[1])),
-            Math.max(...rects.map(rect => rect[2])), Math.max(...rects.map(rect => rect[3]))],
         });
-        line = [];
-      };
-      for (const char of chars) {
-        line.push(char);
-        if (char.lineBreakAfter || char.paragraphBreakAfter) finish();
       }
-      if (line.length) finish();
       return lines;
     }
 
@@ -2372,16 +2399,15 @@
       const caption = new RegExp(`^\\s*${marker}\\s*${number}(?![\\dA-Za-z])(?:\\s|[.:：、]|$)`, "iu");
       let best = null;
       for (let pageIndex = 0; pageIndex < pdfDocument.numPages; pageIndex++) {
-        const lines = await this.getNativePdfTextLines(pdfDocument, pageIndex, iframeWindow);
+        const lines = await cachedPdfPage(pdfLocatorPages, pdfDocument, pageIndex, this.readPdfLocatorLines, iframeWindow);
         for (const line of lines) {
           if (!caption.test(line.text)) continue;
-          const score = line.bold ? 1 : 0;
-          if (!best || score > best.score) {
-            best = { score, position: { pageIndex, rects: [line.rect] } };
-          }
+          const location = { position: { pageIndex, rects: [line.rect] } };
+          if (line.bold) return location;
+          best ||= location;
         }
       }
-      return best ? { position: best.position } : null;
+      return best;
     }
 
     async findPdfSectionLocation(pdfDocument, reference, iframeWindow) {
@@ -2422,7 +2448,7 @@
         let items;
         try {
           if (typeof pdfDocument.getPageData === "function") {
-            const lines = await this.getNativePdfTextLines(pdfDocument, pageIndex, iframeWindow);
+            const lines = await cachedPdfPage(pdfLocatorPages, pdfDocument, pageIndex, this.readPdfLocatorLines, iframeWindow);
             for (const line of lines) {
               if (!heading.test(line.text) || !/\p{L}/u.test(line.text)) continue;
               const score = (line.bold ? 1000 : 0) + line.fontSize;
@@ -2560,15 +2586,12 @@
           const figureNumbers = figure && /[A-Za-z]$/u.test(number)
             ? [number, number.slice(0, -1)] : [number];
           if (figure || table) {
-            const regions = await this.getTaggedPdfRegions(internal);
             const marker = figure ? "(?:fig(?:ure)?\\.?|图)" : "(?:table|表)";
             const iframeWindow = internal._primaryView?._iframeWindow;
             const pdfDocument = iframeWindow?.PDFViewerApplication?.pdfDocument;
             for (const candidateNumber of figureNumbers) {
               const labelPattern = new RegExp(`(?:^|\\W)${marker}\\s*${candidateNumber}(?![\\dA-Za-z])`, "iu");
-              const region = regions.find((candidate) =>
-                candidate.role === (figure ? "figure" : "table") &&
-                labelPattern.test(candidate.label));
+              const region = await this.findTaggedRegion(pdfDocument, figure ? "figure" : "table", labelPattern);
               if (region) {
                 await reader.navigate({
                   position: { pageIndex: region.pageIndex, rects: [region.bbox] },
@@ -2733,16 +2756,13 @@
     async addImageFiles(files) {
       if (this.running || this.creatingTask || this.manager.preparationFor?.(this) || !files?.length) return;
       const contextEpoch = this.contextEpoch;
+      const threadID = this.threadID;
+      const draft = this.images;
+      const isCurrent = () => !this.destroyed && contextEpoch === this.contextEpoch &&
+        this.threadID === threadID && this.images === draft && !this.running && !this.manager.preparationFor?.(this);
       const room = Math.max(0, MAX_IMAGE_COUNT - this.images.length);
-      if (!room) {
-        this.showError(ClientTools.clientError(
-          "zotero-codex-error-image-count",
-          { count: MAX_IMAGE_COUNT },
-          `You can attach up to ${MAX_IMAGE_COUNT} images.`,
-        ));
-        return;
-      }
       const candidates = [...files].slice(0, room);
+      let added = 0;
       try {
         for (const file of candidates) {
           const type = String(file?.type || "").toLowerCase();
@@ -2757,9 +2777,10 @@
             "Each image must be 20 MB or smaller.",
           );
           const url = await fileToDataURL(this.doc, file);
-          if (this.destroyed || contextEpoch !== this.contextEpoch) return;
+          if (!isCurrent()) return;
+          if (draft.length >= MAX_IMAGE_COUNT) break;
           if (!url.startsWith("data:image/")) throw new Error("Could not read image");
-          this.images.push({
+          draft.push({
             id: global.crypto?.randomUUID?.() || `${Date.now()}-${this.images.length}`,
             name: String(file.name || "image").trim() || "image",
             size: Number(file.size || 0),
@@ -2767,24 +2788,30 @@
             url,
             detail: "auto",
           });
+          added++;
         }
-        if (files.length > room) this.showError(ClientTools.clientError(
+        if (files.length > added) this.showError(ClientTools.clientError(
           "zotero-codex-error-image-count",
           { count: MAX_IMAGE_COUNT },
           `You can attach up to ${MAX_IMAGE_COUNT} images.`,
         ));
         else this.setStatus("ready", "");
-        this.renderContextAttachment();
-        this.updateComposerState();
         this.elements.input.focus();
       }
       catch (error) {
-        if (!this.destroyed && contextEpoch === this.contextEpoch) this.showError(error);
+        if (isCurrent()) this.showError(error);
+      }
+      finally {
+        if (added && isCurrent()) {
+          this.renderContextAttachment();
+          this.updateComposerState();
+        }
       }
     }
 
     removeImage(imageID) {
-      this.images = this.images.filter((image) => image.id !== imageID);
+      const index = this.images.findIndex(image => image.id === imageID);
+      if (index >= 0) this.images.splice(index, 1);
       this.renderContextAttachment();
       this.updateComposerState();
     }
@@ -2935,20 +2962,14 @@
         const paperKey = Protocol.paperContextKey(this.context);
         const paperCwd = this.manager.paperDirectory(this.context);
         const onlyThisPaper = Boolean(paperKey && this.manager.getPreference("paperOnlyChats"));
-        const [recent, inPaperDirectory] = await Promise.all([
-          this.client.listThreads(500),
-          onlyThisPaper && paperCwd ? this.client.listThreads(500, { cwd: paperCwd }) : [],
-        ]);
+        const threads = await this.client.listThreads(500, onlyThisPaper && paperCwd ? { cwd: paperCwd } : {});
         if (
           this.destroyed ||
           refreshSerial !== this.threadRefreshSerial ||
           contextEpoch !== this.contextEpoch
         ) return;
         this.threadCatalogLoading = false;
-        this.threads = [...new Map([...inPaperDirectory, ...recent]
-          .map((thread) => [thread.id, thread])).values()]
-          .sort((left, right) => right.timestamp - left.timestamp);
-        this.renderThreadPicker();
+        this.threads = threads;
         this.activePaperKey = paperKey;
         const boundID = paperKey ? this.manager.getPaperThread(paperKey) : "";
         const remembered = paperKey ? "" : String(this.manager.getPreference("lastThreadId") || "");
@@ -2958,16 +2979,12 @@
           (!paperKey && this.threads[0]?.id) ||
           "";
         if (nextID && (reloadCurrent || nextID !== this.threadID || !this.thread)) {
-          const selected = await this.selectThread(nextID, { bind: false, quiet: Boolean(paperKey) });
+          await this.selectThread(nextID, { bind: false, quiet: Boolean(paperKey) });
           if (
             this.destroyed ||
             refreshSerial !== this.threadRefreshSerial ||
             contextEpoch !== this.contextEpoch
           ) return;
-          if (!selected && paperKey) {
-            this.manager.clearPaperThread(paperKey);
-            this.resetConversation({ focus: false });
-          }
         }
         else if (!nextID) {
           this.threadID = "";
@@ -3005,10 +3022,8 @@
       }
       const threadID = paperKey ? this.manager.getPaperThread(paperKey) : "";
       if (threadID) {
-        const selected = await this.selectThread(threadID, { bind: false, quiet: true });
-        if (expectedEpoch !== this.contextEpoch || this.destroyed) return;
-        if (selected) return;
-        this.manager.clearPaperThread(paperKey);
+        await this.selectThread(threadID, { bind: false, quiet: true });
+        return;
       }
       this.resetConversation({ focus: false, force: true });
     }
@@ -3185,7 +3200,7 @@
       else this.updateThreadHeader();
     }
 
-    async selectThread(threadID, { bind = true, quiet = false, preserveScroll = false } = {}) {
+    async selectThread(threadID, { bind = true, quiet = false, preserveScroll = false, completion } = {}) {
       if (!quiet) this.closePopovers?.();
       if (!threadID || this.destroyed || this.manager.reconfiguring || this.creatingTask) return false;
       const preparation = this.manager.preparationFor?.(this);
@@ -3200,12 +3215,15 @@
       const preserveNextTurnSelection = Boolean(
         this.nextTurnSelectionPending && threadID === this.threadID,
       );
-      this.images = [];
-      this.renderContextAttachment();
-      this.cancelEdit({ clearInput: true, focus: false });
+      const previous = !switching && preserveScroll ? this.thread : null;
+      if (!previous) {
+        this.images = [];
+        this.renderContextAttachment();
+        this.cancelEdit({ clearInput: true, focus: false });
+      }
       const serial = ++this.loadSerial;
       this.threadID = threadID;
-      this.thread = null;
+      this.thread = previous;
       resetStreamingState(this);
       this.hidePendingResponse();
       if (switching) this.renderEmpty("", "");
@@ -3217,7 +3235,7 @@
       this.manager.setPreference("lastThreadId", threadID);
       this.setStatus("busy", "");
       try {
-        const thread = await this.client.readThread(threadID);
+        const thread = await readConversation(this.client, threadID, previous, completion);
         if (
           serial !== this.loadSerial ||
           this.destroyed ||
@@ -3242,7 +3260,7 @@
             switching ? undefined : this.selectedServiceTier);
         }
         const scrollTop = preserveScroll ? this.elements.transcript.scrollTop : null;
-        this.renderTranscript(Protocol.flattenTurns(thread.turns), { preserveScroll });
+        this.renderTranscript(transcriptForTurns(thread.turns), { preserveScroll });
         if (running) this.showPendingResponse();
         else if (this.manager.preparationFor?.(this)) this.showPendingResponse("preparing");
         if (scrollTop !== null) this.elements.transcript.scrollTop = scrollTop;
@@ -3253,8 +3271,7 @@
       catch (error) {
         if (
           serial === this.loadSerial &&
-          this.isCurrentContext(contextEpoch, context) &&
-          !quiet
+          this.isCurrentContext(contextEpoch, context)
         ) this.showError(error);
         return false;
       }
@@ -3300,8 +3317,20 @@
       this.manager.log(message, error);
     }
 
+    sameTranscriptContent(before, entry) {
+      if (before === entry) return true;
+      if (before.role !== entry.role) return false;
+      if (entry.role === "assistant" && !before.images && !entry.images) {
+        return before.text === entry.text &&
+          Protocol.normalizeMessagePhase(before.phase) === Protocol.normalizeMessagePhase(entry.phase);
+      }
+      if (entry.role === "process" && entry.entries.length === before.entries.length &&
+          entry.entries.every((step, i) => step === before.entries[i])) return true;
+      return this.transcriptEntrySignature(before) === this.transcriptEntrySignature(entry);
+    }
+
     transcriptEntrySignature(entry) {
-      const { id, turnID, ...content } = entry;
+      const { id, turnID, completedAt, ...content } = entry;
       if (entry.role === "interactiveUI") content.id = id;
       if (entry.role === "assistant") content.phase = Protocol.normalizeMessagePhase(entry.phase);
       if (entry.role === "user") {
@@ -3328,13 +3357,15 @@
       for (const [index, entry] of messages.entries()) {
         const node = existing[index];
         const record = this.transcriptEntries?.get(node);
-        if (!record) break;
-        const recordSignature = record.signature || (record.signature = this.transcriptEntrySignature(record.entry));
-        const entrySignature = this.transcriptEntrySignature(entry);
-        if (recordSignature !== entrySignature) break;
-        this.updateMessageActions(node, entry, { editMode: index === latestUserIndex ? "revert" : "fork" });
+        if (!record || !this.sameTranscriptContent(record.entry, entry)) break;
+        const editMode = index === latestUserIndex ? "revert" : "fork";
+        if (record.streaming || record.editMode !== editMode || record.entry.turnID !== entry.turnID ||
+            record.entry.completedAt !== entry.completedAt) {
+          this.updateMessageActions(node, entry, { editMode });
+          record.streaming = false;
+          record.editMode = editMode;
+        }
         record.entry = entry;
-        record.signature = entrySignature;
         for (const view of record.views) retainedViews.add(view);
         retained++;
       }
@@ -3440,6 +3471,15 @@
         count > 1 ? `Processed ${count} steps` : "Processed",
         { count },
       ));
+      details.addEventListener("toggle", () => {
+        if (!details.open || details.childElementCount > 1) return;
+        this.populateProcessGroup(details, entries);
+      });
+      this.elements.transcript.append(details);
+      return details;
+    }
+
+    populateProcessGroup(details, entries) {
       const body = create(this.doc, "div", "zcs-process-body");
       for (const entry of entries) {
         if (entry.role === "activity") {
@@ -3457,8 +3497,6 @@
         }
       }
       details.append(body);
-      this.elements.transcript.append(details);
-      return details;
     }
 
     makeImagePreviewable(preview, name = preview.alt) {
@@ -3703,7 +3741,7 @@
       const viewCount = this.interactiveViews?.length || 0;
       const node = this.createTranscriptEntry(entry, { streaming, editMode });
       this.transcriptEntries ||= new WeakMap();
-      this.transcriptEntries.set(node, { entry, views: this.interactiveViews?.slice(viewCount) || [] });
+      this.transcriptEntries.set(node, { entry, streaming, editMode, views: this.interactiveViews?.slice(viewCount) || [] });
       return node;
     }
 
@@ -3761,7 +3799,7 @@
         const content = create(this.doc, "div", "zcs-message-content zcs-process-body");
         appendMarkdown(this.doc, content, entry.text,
           (reference, attachmentID) => this.openPdfReference(reference, attachmentID),
-          this.context, (source, opener) => this.openDiagramPreview(source, opener));
+          this.context, (source, opener) => this.openDiagramPreview(source, opener), streaming);
         details.append(content);
         if (streaming) details.classList.add("zcs-streaming");
         transcript.append(details);
@@ -3774,7 +3812,7 @@
           ? (reference, attachmentID) => this.openPdfReference(reference, attachmentID)
           : null,
         entry.role === "assistant" ? this.context : null,
-        (source, opener) => this.openDiagramPreview(source, opener));
+        (source, opener) => this.openDiagramPreview(source, opener), streaming);
       const body = create(this.doc, "div", "zcs-message-body");
       if (entry.role === "user" && entry.selections?.length) {
         const selections = create(this.doc, "div", "zcs-message-selections");
@@ -3947,10 +3985,7 @@
       }
       else {
         const record = this.transcriptEntries?.get(this.streamingNode);
-        if (record) {
-          record.entry.text = this.streamingText;
-          record.signature = "";
-        }
+        if (record) record.entry.text = this.streamingText;
         const scheduleFrame = this.doc?.defaultView?.requestAnimationFrame;
         if (typeof scheduleFrame === "function") {
           if (!this.streamingFrame) {
@@ -4006,8 +4041,6 @@
       if (this.destroyed || this.manager.reconfiguring) return null;
       if (this.threadID) return this.thread;
       this.creatingTask = true;
-      this.elements.newThreadButton.disabled = true;
-      this.elements.threadButton.disabled = true;
       this.updateComposerState();
       try {
         if (!context) context = await this.refreshContext();
@@ -4036,8 +4069,6 @@
       }
       finally {
         this.creatingTask = false;
-        this.elements.newThreadButton.disabled = this.creatingTask || this.contextTransitioning;
-        this.elements.threadButton.disabled = this.creatingTask || this.contextTransitioning;
         this.updateComposerState();
       }
     }
@@ -4079,19 +4110,13 @@
         const pinnedSelections = this.draftPinnedSelections();
         const liveSelection = this.manager.getLiveSelection(paperContext.attachmentID);
         const selections = Protocol.mergeContextSelections(liveSelection, pinnedSelections);
-        if (this.editingMessage) {
-          const prepared = await this.prepareEditedThread(this.editingMessage, {
-            epoch: contextEpoch,
-            context: paperContext,
-          });
-          if (!prepared || !this.isCurrentContext(contextEpoch, paperContext)) return;
-        }
-        else if (!this.threadID) await this.createThreadForMessage(
+        const edit = this.editingMessage;
+        if (!edit && !this.threadID) await this.createThreadForMessage(
           text || images[0]?.name || "Image",
           { epoch: contextEpoch, context: paperContext },
         );
         if (!this.threadID || !this.isCurrentContext(contextEpoch, paperContext)) return;
-        const threadID = this.threadID;
+        let threadID = this.threadID;
         sendingThreadID = threadID;
         if (this.manager.runningTurns.has(threadID)) return;
 
@@ -4106,6 +4131,16 @@
           this.manager.log("Could not extract current PDF text", error);
         }
         if (pdfEvidence === null || !this.isCurrentContext(contextEpoch, paperContext) || this.threadID !== threadID) return;
+        if (edit) {
+          if (this.editingMessage !== edit || this.manager.runningTurns.has(threadID)) return;
+          const prepared = await this.prepareEditedThread(edit, {
+            epoch: contextEpoch,
+            context: paperContext,
+          });
+          if (!prepared || !this.isCurrentContext(contextEpoch, paperContext)) return;
+          threadID = this.threadID;
+          sendingThreadID = threadID;
+        }
         let additionalContext = Protocol.buildZoteroContext(paperContext, selections, { pdfEvidence });
         if (this.interactiveViews?.length) {
           const interactive = await Promise.all(this.interactiveViews.slice(-4).map(view => view.context()));
@@ -4241,7 +4276,7 @@
           ];
         }
         this.cancelEdit({ clearInput: false, focus: false });
-        this.renderTranscript(Protocol.flattenTurns(thread.turns));
+        this.renderTranscript(transcriptForTurns(thread.turns));
         this.updateThreadHeader();
         return thread;
       }
@@ -4253,12 +4288,6 @@
 
     setRunning(running, statusText = "") {
       this.running = running;
-      this.elements.newThreadButton.disabled = this.creatingTask || this.contextTransitioning;
-      this.elements.threadButton.disabled = this.creatingTask || this.contextTransitioning;
-      this.elements.contextAddButton.disabled = running || this.contextTransitioning;
-      this.elements.imageOption.disabled = running || this.contextTransitioning;
-      this.elements.generateImageOption.disabled = running || this.contextTransitioning;
-      this.elements.imageInput.disabled = running || this.contextTransitioning;
       this.updateComposerState();
       if (running) this.setStatus("busy", statusText);
       else this.setStatus("ready", this.connectionLabel());
@@ -4285,6 +4314,9 @@
         return;
       }
       if (event.type === "disconnected") {
+        this.skillsLoadSerial++;
+        this.skillsLoaded = this.skillsLoading = false;
+        this.skills = [];
         this.pendingRequests.clear();
         this.renderRequests();
         this.setRunning(false);
@@ -4311,7 +4343,9 @@
       if (event.type !== "notification") return;
       const params = event.params || {};
       if (event.method === "skills/changed") {
-        this.skillsLoaded = false;
+        this.skillsLoadSerial++;
+        this.skillsLoaded = this.skillsLoading = false;
+        this.skills = [];
         if (!this.elements.commandMenu.hidden) void this.refreshSkills({ forceReload: true });
         return;
       }
@@ -4337,9 +4371,10 @@
         this.hidePendingResponse();
         resetStreamingState(this, { flush: true });
         const epoch = this.contextEpoch;
-        void this.selectThread(completedThreadID, { preserveScroll: true })
-          .then((selected) => selected && this.threadID === completedThreadID &&
-            epoch === this.contextEpoch && this.refreshThreads())
+        void this.selectThread(completedThreadID, {
+          preserveScroll: true, completion: params, bind: false, quiet: true,
+        }).then((selected) => selected && this.threadID === completedThreadID &&
+            epoch === this.contextEpoch && this.elements.threadPopover?.hidden === false && this.refreshThreads())
           .catch((error) => this.showError(error));
         return;
       }
@@ -4656,7 +4691,7 @@
       }
     }
 
-    async getIndexedPdfText(context) {
+    async getIndexedPdfText(context, pdfStat, cached) {
       try {
         const fulltext = global.Zotero.Fulltext;
         const item = await global.Zotero.Items.getAsync(context.attachmentID);
@@ -4664,13 +4699,15 @@
         const pages = await fulltext.getPages(item.id);
         if (!Number.isInteger(pages?.total) || pages.total < 1 || pages.indexedPages !== pages.total) return null;
         const path = fulltext.getItemCacheFile(item).path;
-        const pdfStat = await global.IOUtils.stat(context.pdfPath);
         const before = await global.IOUtils.stat(path);
         if (!Number.isFinite(before.lastModified) || before.lastModified < pdfStat.lastModified) return null;
+        const indexVersion = Number.isFinite(before.size)
+          ? JSON.stringify([path, before.size, before.lastModified, pages.total]) : null;
+        if (indexVersion && cached?.indexVersion === indexVersion) return cached;
         const text = await global.IOUtils.readUTF8(path);
         const after = await global.IOUtils.stat(path);
         if (before.size !== after.size || before.lastModified !== after.lastModified || !text.trim()) return null;
-        return { text, extractedPages: pages.indexedPages, totalPages: pages.total };
+        return { indexVersion, result: { text, extractedPages: pages.indexedPages, totalPages: pages.total } };
       }
       catch { return null; }
     }
@@ -4681,12 +4718,13 @@
         try {
           const stat = await global.IOUtils.stat(context.pdfPath);
           if (!Number.isFinite(stat.size) || !Number.isFinite(stat.lastModified)) return null;
-          return JSON.stringify([context.pdfPath, stat.size, stat.lastModified]);
+          return { identity: JSON.stringify([context.pdfPath, stat.size, stat.lastModified]), stat };
         }
         catch { return null; }
       };
-      const identity = await version();
-      if (identity === null || this.shuttingDown) return extract();
+      const current = await version();
+      if (!current || this.shuttingDown) return extract();
+      const { identity, stat } = current;
       const key = context.attachmentID;
       if (this.pdfTextCache.get(key)?.identity !== identity) this.pdfTextCache.delete(key);
       const pending = this.pdfTextRequests.get(key);
@@ -4694,17 +4732,16 @@
       const request = { identity, promise: null };
       request.promise = (async () => {
         try {
-          let result = await this.getIndexedPdfText(context);
           const cached = this.pdfTextCache.get(key);
-          if (!result && cached?.identity === identity) result = cached.result;
-          if (!result) result = await Promise.resolve().then(extract);
+          const indexed = await this.getIndexedPdfText(context, stat, cached);
+          const result = indexed?.result ?? cached?.result ?? await extract();
           if (typeof result?.text !== "string" || !Number.isInteger(result?.extractedPages)) return result;
           const bytes = result.text.length * 2;
-          if (await version() !== identity) throw new Error("PDF changed while extracting text");
+          if ((await version())?.identity !== identity) throw new Error("PDF changed while extracting text");
           if (this.shuttingDown || this.pdfTextRequests.get(key) !== request) return result;
           this.pdfTextCache.delete(key);
           if (bytes <= MAX_PDF_TEXT_BYTES) {
-            this.pdfTextCache.set(key, { identity, result, bytes });
+            this.pdfTextCache.set(key, { identity, result, bytes, indexVersion: indexed?.indexVersion });
             let total = [...this.pdfTextCache.values()].reduce((sum, entry) => sum + entry.bytes, 0);
             while (this.pdfTextCache.size > MAX_PDF_TEXT_ENTRIES || total > MAX_PDF_TEXT_BYTES) {
               const oldest = this.pdfTextCache.keys().next().value;
@@ -4799,17 +4836,17 @@
       if (run.turnID && params.turn?.id && run.turnID !== params.turn.id) return;
       if (params.turn?.id) run.turnID = params.turn.id;
       const status = params.turn?.status || "completed";
-      this.finishTurn(run, status);
+      this.finishTurn(run, status, params);
     }
 
-    finishTurn(run, status) {
+    finishTurn(run, status, completion) {
       if (this.runningTurns.get(run.threadID) !== run) return;
       this.runningTurns.delete(run.threadID);
       if (run.turnID) {
         this.completedTurnIDs.add(run.turnID);
         if (this.completedTurnIDs.size > 500) this.completedTurnIDs.delete(this.completedTurnIDs.values().next().value);
       }
-      if (status === "completed" && run.titleRequest) void this.autoNameThread(run.titleRequest);
+      if (status === "completed" && run.titleRequest) void this.autoNameThread(run.titleRequest, completion);
       const visible = [...this.views.values()].some((view) => view.isThreadVisible(run.threadID));
       if (!visible && status !== "interrupted") {
         void this.notifyTurnCompleted(run, status).catch((error) => this.log("Chat notification failed", error));
@@ -4823,16 +4860,16 @@
       }
     }
 
-    async autoNameThread(request) {
+    async autoNameThread(request, completion) {
       try {
-        const history = await this.client.readThread(request.threadID);
+        const history = await readConversation(this.client, request.threadID, null, completion);
         if (history.name && history.name !== request.initialName) return;
         const answer = Protocol.flattenTurns(history.turns?.slice(0, 1))
           .filter((message) => message.role === "assistant" && message.phase !== "commentary")
           .map((message) => message.text)
           .join("\n\n");
         const title = await this.client.generateThreadTitle({ ...request, answer });
-        const current = await this.client.readThread(request.threadID);
+        const current = await this.client.readThreadMetadata(request.threadID);
         if (this.shuttingDown || (current.name && current.name !== request.initialName)) return;
         await this.client.setThreadName(request.threadID, title);
         for (const view of this.views.values()) {
@@ -5006,16 +5043,18 @@
         ? contextOrKey
         : Protocol.paperContextKey(contextOrKey);
       if (!key) return "";
-      return Protocol.normalizePaperThreadBindings(
-        this.getPreference("paperThreads"),
-      )[key] || "";
+      const raw = this.getPreference("paperThreads");
+      if (!this.paperBindings || this.paperBindings.raw !== raw || typeof raw !== "string") {
+        this.paperBindings = { raw, value: Protocol.normalizePaperThreadBindings(raw) };
+      }
+      return this.paperBindings.value[key] || "";
     }
 
     setPaperThread(contextOrKey, threadID) {
       const key = typeof contextOrKey === "string"
         ? contextOrKey
         : Protocol.paperContextKey(contextOrKey);
-      if (!key || !threadID) return;
+      if (!key) return;
       this.setPreference(
         "paperThreads",
         Protocol.updatePaperThreadBindings(this.getPreference("paperThreads"), key, threadID),
@@ -5023,14 +5062,7 @@
     }
 
     clearPaperThread(contextOrKey) {
-      const key = typeof contextOrKey === "string"
-        ? contextOrKey
-        : Protocol.paperContextKey(contextOrKey);
-      if (!key) return;
-      this.setPreference(
-        "paperThreads",
-        Protocol.updatePaperThreadBindings(this.getPreference("paperThreads"), key, ""),
-      );
+      this.setPaperThread(contextOrKey, "");
     }
 
     handleThreadRemoved(threadID) {

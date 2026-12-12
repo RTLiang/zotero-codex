@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
@@ -16,28 +16,35 @@ const compiled = spawnSync(process.execPath, [resolve(projectRoot, "scripts/comp
 if (compiled.status !== 0) process.exit(compiled.status || 1);
 
 mkdirSync(outputDirectory, { recursive: true });
-rmSync(output, { force: true });
+// Package only current TypeScript outputs and the hand-written runtime files.
+const compiledScripts = readdirSync(resolve(projectRoot, "src"))
+  .filter(name => name.endsWith(".ts") && !name.endsWith(".d.ts"))
+  .map(name => "content/" + name.slice(0, -3) + ".js");
 
 const zip = spawnSync(
   "zip",
   [
     "-r",
     "-X",
-    output,
+    "-q",
+    "-",
     "_locales",
     "manifest.json",
     "bootstrap.js",
     "prefs.js",
-    "content",
+    ...compiledScripts,
+    "content/sidebar.js", "content/markdown.js", "content/preferences.js",
+    "content/preferences.xhtml", "content/icon.svg", "content/style.css", "content/vendor",
     "locale",
     "LICENSE",
   ],
-  { cwd: projectRoot, encoding: "utf8" },
+  { cwd: projectRoot, maxBuffer: 64 * 1024 * 1024 },
 );
 
 if (zip.status !== 0) {
-  process.stderr.write(zip.stderr || zip.stdout);
+  process.stderr.write(zip.stderr || String(zip.error));
   process.exit(zip.status || 1);
 }
 
+writeFileSync(output, zip.stdout);
 console.log(output);

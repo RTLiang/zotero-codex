@@ -463,6 +463,7 @@ interface TurnRequest {
           (message.method === "thread/status/changed" && message.params?.status?.type === "notLoaded")) {
           this.loadedThreads.delete(message.params?.threadId);
         }
+        if (message.method === "skills/changed") this.skillCatalog = undefined;
         this.emit({ type: "notification", method: message.method, params: message.params || {} });
       }
     }
@@ -554,13 +555,23 @@ interface TurnRequest {
       }
     }
 
-    private async restoreSelections(turn: unknown): Promise<void> {
+    private async selectionFiles(): Promise<Set<string> | undefined> {
+      if (!global.IOUtils?.getChildren || !global.IOUtils.exists) return;
+      try {
+        const directory = global.PathUtils.join(this.storageRoot(), "selected-text");
+        return new Set(await global.IOUtils.exists(directory) ? await global.IOUtils.getChildren(directory) : []);
+      }
+      catch { return undefined; } // Fall back to individual lookups.
+    }
+
+    private async restoreSelections(turn: unknown, files?: Set<string>): Promise<void> {
       const row = Protocol.asRecord(turn);
       if (typeof row.id !== "string" || !global.IOUtils?.exists) return;
       try {
         const path = this.selectionPath(row.id);
-        await this.selectionWrites.get(path);
-        if (!await global.IOUtils.exists(path)) return;
+        const writing = this.selectionWrites.get(path);
+        if (writing) await writing;
+        else if (files ? !files.has(path) : !await global.IOUtils.exists(path)) return;
         const saved = Protocol.asRecord(await global.IOUtils.readJSON(path));
         const selections = Protocol.mergeContextSelections(null, saved.selections);
         for (const item of Array.isArray(row.items) ? row.items : []) {
@@ -633,7 +644,7 @@ interface TurnRequest {
       return Protocol.normalizeModelList({ data });
     }
 
-    async readThread(threadID: unknown): Promise<ThreadSummary & { turns: unknown[] }> {
+    async readThreadMetadata(threadID: unknown): Promise<ThreadSummary> {
       await this.connect();
       const metadataResult = await this.request("thread/read", { threadId: threadID });
       const thread = Protocol.extractThread(metadataResult);
@@ -643,9 +654,33 @@ interface TurnRequest {
         "Codex App Server did not return task information",
       );
 
+      return thread as ThreadSummary;
+    }
+
+    async readThread(threadID: unknown, previous?: ThreadSummary & { turns?: unknown[] },
+      completedID?: string): Promise<ThreadSummary & { turns: unknown[] }> {
+      const thread = await this.readThreadMetadata(threadID);
+      const prior = previous?.id === threadID ? previous?.turns : undefined;
+      if (completedID && prior?.length) {
+        // Only splice an append or the replacement of the last running turn.
+        // A different predecessor means the history changed elsewhere.
+        const prefixLength = prior.length - Number(Protocol.asRecord(prior.at(-1)).id === completedID);
+        const anchor = Protocol.asRecord(prior[prefixLength - 1]);
+        if (anchor.id && anchor.status !== "inProgress") {
+          const { data } = await this.request("thread/turns/list", {
+            threadId: threadID, limit: 2, sortDirection: "desc", itemsView: "full",
+          });
+          if (data?.[0]?.id === completedID && data[0].status !== "inProgress" && data[1]?.id === anchor.id) {
+            await this.restoreSelections(data[0]);
+            return { ...thread, turns: prior.slice(0, prefixLength).concat(data[0]) };
+          }
+        }
+      }
+
       const turns: unknown[] = [];
+      const seen = new Set<unknown>();
       let cursor: unknown = null;
-      for (let pageIndex = 0; pageIndex < 20; pageIndex++) {
+      do {
         const page = await this.request("thread/turns/list", {
           threadId: threadID,
           cursor,
@@ -653,12 +688,20 @@ interface TurnRequest {
           sortDirection: "asc",
           itemsView: "full",
         });
-        if (Array.isArray(page?.data)) turns.push(...page.data);
+        const batch: unknown[] = Array.isArray(page?.data) ? page.data : [];
+        turns.push(...batch);
         cursor = page?.nextCursor || null;
-        if (!cursor) break;
+        if (cursor && seen.has(cursor)) throw new Error("Conversation history repeated a page cursor");
+        seen.add(cursor);
+      } while (cursor);
+      // Take one directory snapshot for a long history. Recent turns still
+      // check their own path so a concurrent selection write is observed.
+      const files = turns.length > 50 ? await this.selectionFiles() : undefined;
+      for (let start = 0; start < turns.length; start += 50) {
+        await Promise.all(turns.slice(start, start + 50).map((turn, index) =>
+          this.restoreSelections(turn, start + index === turns.length - 1 ? undefined : files)));
       }
-      await Promise.all(turns.map(turn => this.restoreSelections(turn)));
-      return { ...thread, turns } as ThreadSummary & { turns: unknown[] };
+      return { ...thread, turns };
     }
 
     permissionSettings(): CodexPermissions {
@@ -673,11 +716,24 @@ interface TurnRequest {
       return { approvalPolicy, approvalsReviewer, sandbox };
     }
 
+    private skillCatalog?: { directory: string; expires: number; request: Promise<NormalizedSkill[]> };
+
     async listSkills({ cwd, forceReload = false }: { cwd?: string; forceReload?: boolean } = {}): Promise<NormalizedSkill[]> {
       await this.connect();
-      const result = await this.request("skills/list", {
-        cwds: [cwd || getHomeDirectory()], forceReload,
-      });
+      const directory = cwd || getHomeDirectory();
+      const cached = this.skillCatalog;
+      if (!forceReload && cached?.directory === directory && cached.expires > Date.now()) return cached.request;
+      const request = this.fetchSkills(directory, forceReload);
+      this.skillCatalog = { directory, expires: Date.now() + 60_000, request };
+      try { return await request; }
+      catch (error) {
+        if (this.skillCatalog?.request === request) this.skillCatalog = undefined;
+        throw error;
+      }
+    }
+
+    private async fetchSkills(directory: string, forceReload: boolean): Promise<NormalizedSkill[]> {
+      const result = await this.request("skills/list", { cwds: [directory], forceReload });
       const skills = Protocol.normalizeSkillList(result);
       const errors = (result?.data || []).flatMap((entry: { errors?: { message?: string }[] }) => entry.errors || []);
       if (!skills.length && errors.length) throw new Error(errors.map((error: { message?: string }) => error.message).join("; "));
@@ -979,6 +1035,7 @@ interface TurnRequest {
       this.pending.clear();
       this.loadedThreads.clear();
       this.loadingThreads.clear();
+      this.skillCatalog = undefined;
       this.process = null;
       this.emit({ type: "disconnected", error });
     }
