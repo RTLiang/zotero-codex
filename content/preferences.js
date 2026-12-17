@@ -185,8 +185,8 @@
     field(executable, "codexPath", t("Executable path", "可执行文件路径"), t("Use the actual executable, not a proxy wrapper script.", "填写实际可执行文件路径，不使用代理包装脚本。" )).placeholder = t("Find automatically", "自动查找");
     const storage = section(t("Storage and working directory", "存储与工作目录"), t("Uses your shared Codex storage by default.", "默认使用现有的 Codex 共享存储。"), true);
     storage.id = "codex-storage-settings";
-    field(storage, "codexHome", t("Codex storage", "Codex 存储目录"), t("A dedicated directory keeps its own chats, configuration, skills and login. Existing chats are not moved.", "独立目录使用自己的聊天、配置、技能和登录。不会移动已有聊天。" )).placeholder = t("Shared storage (default)", "共享存储（默认）");
-    field(storage, "workingDirectory", t("Working directory for new chats", "新聊天的工作目录"), t("Each paper gets a subfolder. Existing chats keep their current directory.", "每篇论文使用独立子目录；已有聊天的目录不变。" )).placeholder = t("PDF directory (default)", "PDF 所在目录（默认）");
+    field(storage, "codexHome", t("Codex storage", "Codex 存储目录"), t("A dedicated directory keeps its own chats, configuration, skills and login. Existing chats are not moved.", "独立目录单独保存对话、配置、技能和登录信息。已有对话不会迁移。" )).placeholder = t("Shared storage (default)", "共享存储（默认）");
+    field(storage, "workingDirectory", t("Working directory for new chats", "新对话的工作目录"), t("Each paper gets a subfolder. Existing chats keep their current directory.", "每篇论文使用独立子目录；已有对话的目录不变。" )).placeholder = t("PDF directory (default)", "PDF 所在目录（默认）");
     const defaults = element("button", t("Use Zotero directories", "使用 Zotero 专用目录"), storage);
     defaults.type = "button";
     defaults.addEventListener("click", () => { for (const [key, value] of Object.entries(api.defaults())) fields[key].value = value; });
@@ -194,7 +194,7 @@
     loginLabel.className = "pref-checkbox";
     const login = element("input", "", loginLabel); login.type = "checkbox"; login.id = "codex-import-login";
     loginLabel.appendChild(doc.createTextNode(t("Import existing login once", "一次性导入已有登录")));
-    element("small", t("Copies only auth.json. Never overwrites a login or copies chats, configuration or skills.", "仅复制 auth.json，不覆盖已有登录，也不复制聊天、配置或技能。"), storage);
+    element("small", t("Copies only auth.json. Never overwrites a login or copies chats, configuration or skills.", "仅复制 auth.json，不覆盖已有登录，也不复制对话、配置或技能。"), storage);
     const footer = element("div"); footer.className = "pref-footer";
     const save = element("button", t("Save and reconnect", "保存并重新连接"), footer); save.type = "button"; save.id = "codex-settings-save";
     element("small", t("Reconnects after saving. Wait for active replies to finish.", "保存后重新连接，请先等待回复结束。"), footer);

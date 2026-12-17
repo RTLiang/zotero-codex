@@ -1,4 +1,4 @@
-# Zotero Codex
+# Codex for Zotero
 
 [English](README.md) · 简体中文
 
@@ -59,7 +59,7 @@ IceCube 截图使用 [IceCube 合作组 2013 年的论文](https://arxiv.org/abs
 - 搜索、打开并继续已有对话，实时查看回复和执行状态。
 - 从当前文献开始新对话，也可以回到之前的对话。
 - 回答区只显示正文，不重复显示头像或 Codex 署名；输入栏按钮使用固定正圆尺寸并统一垂直基线。
-- 聊天正文支持拖选文字并复制选中的片段。
+- 对话正文支持拖选文字并复制选中的片段。
 - 安全渲染 Markdown 正文：支持 1–6 级标题、引用、分隔线、列表与任务列表、表格、强调、删除线、链接、代码块和常用 LaTeX 数学表达式。
 - 普通提问也可以自然带出交互图表、滑块或计算器，用于解释机制、比较方案或观察参数变化。生成的视图在本地隔离环境中运行，后续追问会自动附带最近四个视图保存的控件状态。
 - 点击回答中的页码、章节、图、表、公式和原文引用，回到当前 PDF 的对应位置；引用标签跟随回答语言。匹配 Zotero 已保存文献的链接会打开本地 PDF 或对应条目。
@@ -71,18 +71,18 @@ IceCube 截图使用 [IceCube 合作组 2013 年的论文](https://arxiv.org/abs
 - 可在设置中修改 Codex 程序路径或重新连接。
 - 可选择显示执行详情，例如工具调用、文件变更和思考摘要；默认关闭。
 - 可从“＋”选择图片、粘贴截图或拖入图片；发送前可预览和移除，图片会随对话发送。
-- 可从“＋”选择“生成图片”，输入示意图需求后发送；侧栏会在聊天中直接显示 Codex 生成的图片。也可手动输入 `$imagegen` 调用同一功能。
-- 在 **Zotero 设置 → Codex → 界面 → 语言** 中，可选“跟随 Zotero”“English”或“简体中文”。默认跟随 Zotero；手动选择只改变插件的侧栏、PDF 选区按钮、动态提示与错误信息，不改变 Zotero 本身的语言。
-- 从本机 Codex 账号动态读取可用模型，并在输入框底部选择模型及该模型支持的思考强度；模型支持时可选择 Standard 或 Fast。选择会应用到下一轮及后续对话。
-- 在 **Zotero 设置 → Codex** 中，为本插件的新聊天设置默认模型，也可以刷新模型列表。
-- 回答生成期间仍可选择下一次回复使用的模型和思考强度；用户与助手消息均可复制。
+- 可从“＋”选择“生成图片”，输入示意图需求后发送；侧栏会在对话中直接显示 Codex 生成的图片。也可手动输入 `$imagegen` 调用同一功能。
+- 在 **Zotero 设置 → Codex → 界面 → 语言** 中，可选“跟随 Zotero”“English”或“简体中文”。默认跟随 Zotero；手动选择会改变插件界面、PDF 选区按钮、通知和错误信息的语言，Zotero 本身的语言保持不变。
+- 在输入框下方为当前对话选择账号可用的模型和思考强度。模型支持时，可选择“标准”或“Fast”。生成回复期间更改设置会从下一条回复生效。
+- 在 **Zotero 设置 → Codex** 中，为本插件的新对话设置默认模型、思考强度和 Fast 模式，也可以刷新模型列表。
+- 可以复制用户和助手的消息。
 - 可编辑已有消息：修改最后一条消息会更新当前对话；修改较早的消息会另开分支，保留后续内容。
 - 每条消息自动附带可用的题录信息、本地 PDF 路径，以及相关 PDF 摘录或摘要。
-- 发送请求时，如果当前 Codex 环境中的 OpenAI 官方 Zotero skill 已启用且可用，会自动加载它，用于搜索本地文献、读取索引全文、导出 BibTeX、插入 citation key 和导入参考文献；不可用时继续普通对话。
+- 发送请求时，如果当前 Codex 环境中的 OpenAI 官方 Zotero 技能已启用且可用，会自动加载它，用于搜索本地文献、读取索引全文、导出 BibTeX、插入引用键和导入参考文献；不可用时继续普通对话。
 - 在 PDF 中选中文字后，当前选区会自动出现在输入框中并附到下一条消息；新的选区会替换旧的当前选区。“添加到 Codex”可把选区固定下来，以便继续选择并附加多个片段。
-- 主界面只保留对话，模型、思考强度和权限位于输入框下方；连接与显示选项放在设置中，Skills 通过 `/` 菜单调用。支持停止回答及处理命令、文件和权限确认。
-- 输入 `/` 浏览命令与已启用的 skills；`/skills` 可搜索可用 skill，选中后插入 `$技能名`，也可直接输入 `/技能名 你的请求` 调用。↑/↓ 选择，Enter 或 Tab 确认，Escape 关闭菜单。`/model` 打开模型设置，`/new` 新建 chat，已有回答继续在后台生成。
-- `/approvals` 打开底部权限面板，可调整审批策略（`untrusted`、`on-request`、`never`）、审批者（自己或自动审核）、文件访问和联网权限。设置从下一条回复生效，已有 chat 也适用。默认使用 `on-request`、自动审核、`read-only`，并允许联网；`never` 会拒绝需要审批的操作，完全访问允许修改文件和联网。插件本身不直接改写 Zotero 条目。
+- 主界面只保留对话，模型、思考强度和权限位于输入框下方；连接与显示选项放在设置中，技能通过 `/` 菜单调用。支持停止回答及处理命令、文件和权限确认。
+- 输入 `/` 浏览命令与已启用的技能；`/skills` 可搜索可用技能，选中后插入 `$技能名`，也可直接输入 `/技能名 你的请求` 调用。↑/↓ 选择，Enter 或 Tab 确认，Escape 关闭菜单。`/model` 打开模型设置，`/new` 新建对话，已有回答继续在后台生成。
+- `/approvals` 打开底部权限面板，可调整审批策略（`untrusted`、`on-request`、`never`）、审批者（自己或自动审核）、文件访问和联网权限。设置从下一条回复生效，已有对话也适用。默认使用 `on-request`、自动审核、`read-only`，并允许联网；`never` 会拒绝需要审批的操作，完全访问允许修改文件和联网。插件本身不直接改写 Zotero 条目。
 
 ## 代理、路径与独立存储
 
@@ -90,10 +90,10 @@ IceCube 截图使用 [IceCube 合作组 2013 年的论文](https://arxiv.org/abs
 
 - **代理模式**：默认继承 Zotero 进程环境，也可选择直连或手动填写 HTTP/HTTPS/SOCKS5 代理。桌面启动的 Zotero 未必继承终端代理。手动模式覆盖所有大小写代理变量；直连模式清空这些变量并绕过所有主机。请填写实际 Codex 可执行文件的路径，自定义包装脚本可能覆盖这里的设置。
 - **Codex 可执行文件**：填写绝对路径，或留空自动查找。
-- **Codex 存储目录**：留空保留现有共享存储。点击“使用 Zotero 专用目录”会填入 `<Zotero 数据目录>/codex-sidebar/runtime`，会话保存在其 `sessions/` 内，SQLite 数据库也在此目录。配置和技能同样独立。修改工作目录不会迁移会话；旧聊天不会被移动，切回原存储即可继续。
-- **工作目录**：留空沿用 PDF 所在目录；填写后，每篇论文的新聊天使用 `papers/<paper-key>` 子目录。已有聊天保留原工作目录。
+- **Codex 存储目录**：留空保留现有共享存储。点击“使用 Zotero 专用目录”会填入 `<Zotero 数据目录>/codex-sidebar/runtime`，对话保存在其 `sessions/` 内，SQLite 数据库也在此目录。配置和技能同样独立。修改工作目录不会迁移对话；旧对话不会被移动，切回原存储即可继续。
+- **工作目录**：留空沿用 PDF 所在目录；填写后，每篇论文的新对话使用 `papers/<paper-key>` 子目录。已有对话保留原工作目录。
 
-请在所有回复（包括后台回复）和请求结束后保存。侧栏会重新连接，将未发送的文字和图片草稿保留在原论文下。重连期间切换论文或打开新阅读器，恢复后会显示最新选择的论文。每个存储目录独立保存论文与聊天的绑定关系。
+请在所有回复（包括后台回复）和请求结束后保存。侧栏会重新连接，将未发送的文字和图片草稿保留在原论文下。重连期间切换论文或打开新阅读器，恢复后会显示最新选择的论文。每个存储目录独立保存论文与对话的绑定关系。
 
 新目录需要登录。可以在保存时勾选“首次导入已有的本机 Codex 登录”，只复制本机 `auth.json`，不覆盖已有文件。此操作不会持续同步凭据，之后可能需要重新登录；仅存在于系统钥匙串中的登录不能通过该方式导入。也可在终端指定目录后登录：
 
@@ -101,28 +101,31 @@ IceCube 截图使用 [IceCube 合作组 2013 年的论文](https://arxiv.org/abs
 CODEX_HOME="/absolute/path/to/codex-storage" codex login
 ```
 
-Windows PowerShell 中，先设置 `$env:CODEX_HOME = "C:\absolute\path\to\codex-storage"`，再运行 `codex login`。其他 Codex 应用需要使用同一目录才能看到这些聊天。该目录包含登录和聊天数据，应保持私有并避免云同步。
+Windows PowerShell 中，先设置 `$env:CODEX_HOME = "C:\absolute\path\to\codex-storage"`，再运行 `codex login`。其他 Codex 应用需要使用同一目录才能看到这些对话。该目录包含登录和对话数据，应保持私有并避免云同步。
 
 ## 环境
 
 - Zotero 10.0.x；manifest 明确限定为 `10.0.*`。
 - 已安装 Codex CLI，并完成 `codex login`
-- 交互视图需要 Codex CLI 支持实验性动态工具；如果旧聊天创建时没有这个工具，请新建聊天。
+- 交互视图需要 Codex CLI 支持实验性动态工具；如果旧对话创建时没有这个工具，请新建对话。
 - [OpenAI 官方 CLI 文档](https://learn.chatgpt.com/docs/codex/cli)推荐独立安装器，并提供 npm/Homebrew 安装选项。安装路径由安装方式和前缀决定，并非统一固定目录。
 - 官方独立安装器：macOS/Linux 默认 `~/.local/bin/codex`；Windows 默认 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`。自动检测也支持 `CODEX_INSTALL_DIR` 自定义目录。
 - macOS/Linux 会搜索继承的 PATH、`NPM_CONFIG_PREFIX` / `npm_config_prefix` 下的 `bin/codex`，以及常见 Homebrew、Linuxbrew 和用户安装目录。nvm/fnm 等安装若已加入 Zotero 继承的 PATH，也可被发现；否则在设置中填写绝对路径。
-- macOS 会自动探测 `/opt/homebrew/bin/codex`、`/usr/local/bin/codex` 等常见位置；也可在侧栏的“连接设置”里填绝对路径
-- Windows 会检测 PATH、`%APPDATA%\npm`、用户目录下的 `.cargo\bin` 和 `.local\bin`。npm 安装产生的 `codex.cmd` 会解析为包内的原生 `codex.exe`；也可在连接设置中填写 `codex.exe` 或 `codex.cmd` 的绝对路径。安装或登录 Codex 后重启 Zotero，使它继承最新环境变量。
+- macOS 会自动探测 `/opt/homebrew/bin/codex`、`/usr/local/bin/codex` 等常见位置；也可在 **Zotero 设置 → Codex** 中填写绝对路径。
+- Windows 会检测 PATH、`%APPDATA%\npm`、用户目录下的 `.cargo\bin` 和 `.local\bin`。npm 安装产生的 `codex.cmd` 会解析为包内的原生 `codex.exe`；也可在 **Zotero 设置 → Codex** 中填写 `codex.exe` 或 `codex.cmd` 的绝对路径。安装 Codex 或更改环境变量后重启 Zotero，使它继承最新环境变量。
 
 ## 从源码构建
 
-在项目目录执行：
+首次构建时，先用 `npm ci` 安装依赖。以下命令在项目目录中运行。
 
 ```bash
+npm ci
 npm test
 npm run check
 npm run build
 ```
+
+构建时会将 `src/` 中的 TypeScript 源码编译为 `content/*.js`，再打包为 XPI。编译生成的 JavaScript 文件不纳入版本控制。
 
 随后在 Zotero 中打开“工具 → 插件”，点击齿轮按钮，选择“Install Plugin From File…”，安装 `dist/` 中当前版本的 XPI。选中文献或打开 PDF 后，点击右侧边栏中的 Codex 图标。
 
@@ -130,11 +133,11 @@ npm run build
 
 ## 贡献与验证
 
-修改运行时行为前，请阅读 [AGENTS.md](AGENTS.md) 和[原生验证 skill](.cursor/skills/verify-zotero-codex/SKILL.md)。所有测试都必须遵守其中的[贡献者隐私规则](.cursor/skills/verify-zotero-codex/SKILL.md#contributor-privacy)：使用虚构身份和可丢弃的测试数据，原始证据只保留在本机，分享前检查脱敏副本。提示词、日志、截图、PR 报告和提交元数据不得泄露个人绝对路径、私人账号信息或凭据。共享说明和报告中的路径使用仓库相对路径或占位符。
+修改运行时行为前，请阅读 [AGENTS.md](AGENTS.md) 和[原生验证技能](.cursor/skills/verify-zotero-codex/SKILL.md)。所有测试都必须遵守其中的[贡献者隐私规则](.cursor/skills/verify-zotero-codex/SKILL.md#contributor-privacy)：使用虚构身份和可丢弃的测试数据，原始证据只保留在本机，分享前检查脱敏副本。提示词、日志、截图、PR 报告和提交元数据不得泄露个人绝对路径、私人账号信息或凭据。共享说明和报告中的路径使用仓库相对路径或占位符。
 
 ## CI/CD
 
-推送到 `main` 或创建 Pull Request 时，GitHub Actions 会自动执行静态检查、测试、XPI 构建和压缩包完整性检查，并保留 14 天的 CI 构建产物。仅修改文档、测试、验证工具、预览文件或 GitHub 工作流的推送不会触发发版。其他推送到 `main` 的改动会触发 Release 工作流；它会重新执行检查，然后自动生成下一个 `年份.当年第几天.当天小版本号` 版本、构建 XPI、创建带版本 tag 的 GitHub Release、计算 SHA-256，并更新 `updates.json` 和两个版本字段，供 Zotero 自动更新使用。无需手动改版本号或推送 tag。
+推送到 `main` 或创建 Pull Request 时，GitHub Actions 会自动执行静态检查、测试、XPI 构建和压缩包完整性检查，并保留 14 天的 CI 构建产物。仅修改文档、测试、验证工具、预览文件或 GitHub 工作流的推送不会触发发版。其他推送到 `main` 的改动会触发 Release 工作流；它会重新执行检查，然后自动生成下一个 `年份.当年第几天.当天小版本号` 版本、构建 XPI、创建带版本 tag 的 GitHub Release、计算 SHA-256，并更新 `updates.json` 和两个版本字段，供 Zotero 自动更新使用。发布标题只包含版本号。无需手动改版本号或推送 tag。
 
 ## 隐私与权限
 
@@ -153,10 +156,18 @@ npm run build
 
 ## 开发与诊断
 
-`npm run check` 检查 manifest 和全部脚本语法，`npm test` 测试任务历史与 Zotero 上下文转换。若侧栏提示找不到 Codex CLI，可先在终端运行：
+`npm run check` 编译 TypeScript 源码并检查类型、插件清单和脚本语法。`npm run check:migration` 单独检查迁移前后的构建结果是否等价。`npm test` 覆盖对话历史、Zotero 上下文转换、交互视图状态和 CLI 路径检测。若侧栏提示找不到 Codex CLI，可先在终端运行：
 
 ```bash
+# macOS / Linux
 which codex
+codex --version
+codex login status
+```
+
+```powershell
+# Windows PowerShell
+Get-Command codex
 codex --version
 codex login status
 ```

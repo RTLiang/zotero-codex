@@ -5166,7 +5166,7 @@
       if (!this.paneID) throw ClientTools.clientError(
         "zotero-codex-error-register-sidebar",
         null,
-        "Could not register the Zotero Codex sidebar",
+        "Could not register the Codex for Zotero sidebar.",
       );
       global.Zotero.Reader.registerEventListener(
         "renderTextSelectionPopup",

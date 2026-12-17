@@ -43,7 +43,7 @@ try {
   const initialized = await request("initialize", {
     clientInfo: {
       name: "zotero-codex-probe",
-      title: "Zotero Codex Probe",
+      title: "Codex for Zotero Probe",
       version: "2026.263.5",
     },
     capabilities: { experimentalApi: true },

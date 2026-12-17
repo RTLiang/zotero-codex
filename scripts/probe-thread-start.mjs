@@ -42,7 +42,7 @@ try {
   await request("initialize", {
     clientInfo: {
       name: "zotero-codex-thread-start-probe",
-      title: "Zotero Codex Thread Start Probe",
+      title: "Codex for Zotero Thread Start Probe",
       version: "2026.263.5",
     },
     capabilities: { experimentalApi: true },

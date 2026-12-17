@@ -59,20 +59,22 @@ When an interactive view helps explain the answer, Codex can include a chart, sl
 - Find, search, open, and continue conversations, with live responses and activity updates.
 - Switch chats or start a new one while a reply runs in the background. Returning to a running chat restores its progress and Stop button. Background replies show a desktop notification when ready; click it to return to the chat.
 - Start a conversation from a paper or return to one you already started.
+- Replies omit repeated avatars and Codex labels. The composer uses aligned, circular buttons of a consistent size.
+- Drag to select and copy part of a message.
 - Render Markdown headings, blockquotes, lists, task lists, tables, emphasis, strikethrough, links, code blocks, and common LaTeX expressions.
 - Interactive charts, sliders, and calculators can accompany ordinary explanations when they help you understand a mechanism, compare alternatives, or explore parameter changes. Generated views run locally in isolated frames, and follow-up questions include saved control state from the latest four views.
 - Follow page, section, figure, table, equation, and original-passage citations into the current PDF. Citation labels follow the answer's language. Links matching papers saved in Zotero open their local PDF or library item.
 - A new conversation is created when you send the first message. Its initial title uses the paper title when available. After the first reply, Codex uses the paper context, request, and answer to generate a short title identifying the paper's method or topic. Manually changed titles are preserved.
 - Each paper remembers its conversation. Switching papers returns you to the conversation you used for that paper.
 - Search recent conversations or filter the list to the current paper.
-- The main view contains the chat, with model, reasoning effort, and permissions below the composer. Open Settings for connection and display options. Skills are invoked through the `/` menu.
+- The main view contains the chat, with model, reasoning effort, and permissions below the composer. Open **Zotero Settings → Codex** to set the executable path, reconnect, or adjust display options. Skills are invoked through the `/` menu.
 - Show activity details such as tool use, file changes, and reasoning summaries; off by default.
 - Add images from the “+” menu, paste screenshots, or drag them into the message. Preview or remove images before sending.
-- Click an attached or generated image to enlarge it. Press Esc, click the empty area, or use the close button to return to the chat.
+- Click an image thumbnail before sending, an attached image, or a generated image to enlarge it. Press Esc, click the empty area, or use the close button to return to the chat.
 - Choose “Generate image” or type `$imagegen` to request images; generated images appear directly in the conversation.
-- In the Codex sidebar's Settings → Interface → Language, choose **Follow Zotero**, **English**, or **简体中文**. The plugin defaults to following Zotero; an explicit choice changes only this plugin's interface, PDF selection button, notifications, and errors.
-- Choose from the models available to your Codex account and their supported reasoning efforts. Select Standard or Fast when offered by the model. While a response is running, you can choose settings for the next reply.
-- Set a default model for new chats in this plugin and refresh the model list under **Zotero Settings → Codex**.
+- Under **Zotero Settings → Codex → Interface → Language**, choose **Follow Zotero**, **English**, or **简体中文**. The plugin defaults to following Zotero; an explicit choice changes only this plugin's interface, PDF selection button, notifications, and errors.
+- Use the controls below the composer to choose a model and reasoning effort for the current chat. Select Standard or Fast when supported. Changes made while a reply is running take effect from the next reply.
+- Under **Zotero Settings → Codex**, set the default model, reasoning effort, and Fast mode for new chats or refresh the model list.
 - Copy messages. Editing your latest message updates the conversation; editing an earlier message starts a branch so later replies remain available.
 - Messages automatically include available paper metadata, the local PDF path and relevant PDF excerpts or the abstract.
 - Automatically load the enabled, available official OpenAI Zotero skill to search papers, read indexed text, export BibTeX, insert citation keys, or import references. Normal chat continues when the skill is unavailable.
