@@ -1,5 +1,7 @@
 # Codex for Zotero
 
+[![最新版 XPI 下载量](https://img.shields.io/github/downloads/RTLiang/zotero-codex/latest/total?filter=*.xpi)](https://github.com/RTLiang/zotero-codex/releases/latest)
+
 [English](README.md) · 简体中文
 
 在 Zotero 里读论文，让 Codex 陪你一起追问。
