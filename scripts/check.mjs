@@ -12,8 +12,8 @@ if (manifest.manifest_version !== 2) throw new Error("manifest_version must be 2
 if (manifest.applications?.zotero?.strict_min_version !== "10.0") {
   throw new Error("This build must target Zotero 10.0 or newer");
 }
-if (manifest.applications?.zotero?.strict_max_version !== "10.0.*") {
-  throw new Error("This build has only been verified against Zotero 10.0.x");
+if (manifest.applications?.zotero?.strict_max_version !== "*") {
+  throw new Error("Expected an open upper version bound for Zotero 10+");
 }
 if (!manifest.applications?.zotero?.update_url) {
   throw new Error("Zotero 10 requires applications.zotero.update_url");

@@ -1,6 +1,6 @@
 ---
 name: verify-zotero-codex
-description: Verify Codex for Zotero in the real Zotero 10 desktop sidebar on macOS. Use after changing sidebar controls, paper context, conversations, attachments, or connection preferences, and when reproducing a native plugin bug.
+description: Verify Codex for Zotero in the real Zotero 10+ desktop sidebar on macOS. Use after changing sidebar controls, paper context, conversations, attachments, or connection preferences, and when reproducing a native plugin bug.
 ---
 
 # Verify Codex for Zotero
@@ -19,7 +19,7 @@ These rules apply to everyone running this skill, feature recipes, unit tests, o
 
 ## Launch
 
-Run from the repository root. Prerequisites are Node 20 or later, npm, `zip`, macOS, and Zotero 10.0.x. The helper defaults to `/Applications/Zotero.app/Contents/MacOS/zotero`; set `ZOTERO_BIN` to another installation's executable if necessary. `VERIFY_CODEX_BIN` can select the actual Codex executable. Otherwise the helper uses `which codex`, and the plugin retains its normal auto-detection fallback.
+Run from the repository root. Prerequisites are Node 20 or later, npm, `zip`, macOS, and Zotero 10.0 or later. The helper defaults to `/Applications/Zotero.app/Contents/MacOS/zotero`; set `ZOTERO_BIN` to another installation's executable if necessary. `VERIFY_CODEX_BIN` can select the actual Codex executable. Otherwise the helper uses `which codex`, and the plugin retains its normal auto-detection fallback.
 
 The check step compiles TypeScript and validates packaging and locales. `launch` runs `npm ci` when TypeScript is absent, recording it in `check.log`. The historical migration equivalence check is separate (`npm run check:migration`); intentional runtime changes require behavioral verification instead of equality with the pre-migration build. Frame controls can be addressed with `iframe-selector >>> control-selector`, using the same actual input events and pointer actions.
 

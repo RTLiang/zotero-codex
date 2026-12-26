@@ -12,7 +12,7 @@ Read papers with Codex beside you, right inside Zotero.
 
 1. Install [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) and run `codex login`.
 2. Download the **.xpi** file from the [latest release](https://github.com/RTLiang/zotero-codex/releases/latest).
-3. In Zotero 10, open **Tools → Plugins**, click the gear button, and choose **Install Plugin From File…**. Select the downloaded XPI.
+3. In Zotero 10 or later, open **Tools → Plugins**, click the gear button, and choose **Install Plugin From File…**. Select the downloaded XPI.
 4. Restart Zotero, select a paper or open a PDF, then click the **Codex** icon in the right sidebar.
 
 If Codex is not found automatically, enter its absolute executable path under **Zotero Settings → Codex**.
@@ -106,7 +106,7 @@ In Windows PowerShell, set `$env:CODEX_HOME = "C:\absolute\path\to\codex-storage
 
 ## Requirements and CLI detection
 
-- Zotero 10.0.x; the manifest limits compatibility to `10.0.*`.
+- Zotero 10.0 or later.
 - Codex CLI installed and authenticated with `codex login`.
 - Interactive views require experimental dynamic-tool support in Codex CLI. Start a new chat if an existing chat was created without that tool.
 - The [official Codex CLI documentation](https://learn.chatgpt.com/docs/codex/cli) provides standalone, npm, and Homebrew installation options. The executable location depends on the installation method and prefix.

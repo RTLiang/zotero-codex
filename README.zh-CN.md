@@ -12,7 +12,7 @@
 
 1. 安装 [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)，运行 `codex login` 登录。
 2. 从[最新 Release](https://github.com/RTLiang/zotero-codex/releases/latest) 下载 **.xpi** 文件。
-3. 在 Zotero 10 中打开 **工具 → 插件**，点击齿轮按钮，选择 **Install Plugin From File…（从文件安装插件）**，选中下载的 XPI。
+3. 在 Zotero 10 或更高版本中打开 **工具 → 插件**，点击齿轮按钮，选择 **Install Plugin From File…（从文件安装插件）**，选中下载的 XPI。
 4. 重启 Zotero，选中文献或打开 PDF，点击右侧边栏的 **Codex** 图标。
 
 如果未自动找到 Codex，在 **Zotero 设置 → Codex** 中填写可执行文件的绝对路径。
@@ -107,7 +107,7 @@ Windows PowerShell 中，先设置 `$env:CODEX_HOME = "C:\absolute\path\to\codex
 
 ## 环境
 
-- Zotero 10.0.x；manifest 明确限定为 `10.0.*`。
+- Zotero 10.0 及以上版本。
 - 已安装 Codex CLI，并完成 `codex login`
 - 交互视图需要 Codex CLI 支持实验性动态工具；如果旧对话创建时没有这个工具，请新建对话。
 - [OpenAI 官方 CLI 文档](https://learn.chatgpt.com/docs/codex/cli)推荐独立安装器，并提供 npm/Homebrew 安装选项。安装路径由安装方式和前缀决定，并非统一固定目录。

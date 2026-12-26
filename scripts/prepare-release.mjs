@@ -33,6 +33,13 @@ if (!Array.isArray(entries) || !entries.length) {
 
 entries[0] = {
   ...entries[0],
+  applications: {
+    ...entries[0].applications,
+    zotero: {
+      strict_min_version: manifest.applications.zotero.strict_min_version,
+      strict_max_version: manifest.applications.zotero.strict_max_version,
+    },
+  },
   version,
   update_link: `https://github.com/${repository}/releases/download/${tag}/zotero-codex-sidebar-${version}.xpi`,
   update_hash: `sha256:${digest}`,

@@ -146,7 +146,7 @@ async function doctor(client) {
   assert.equal(result.settings?.codexHome, path.join(scratch, "runtime"));
   assert.equal(result.settings?.workingDirectory, path.join(scratch, "workspace"));
   assert.equal(result.plugin, true, "Plugin did not initialize");
-  assert.match(result.version, /^10\.0\./);
+  assert.ok(Number(result.version.split(".")[0]) >= 10, `Expected Zotero 10+, got ${result.version}`);
   const installed = JSON.parse(fs.readFileSync(path.join(s.profile, "extensions.json"), "utf8")).addons.find(a => a.id === "codex-sidebar@zotero.local");
   assert.equal(installed?.version, s.version);
   assert.equal(installed?.active, true);
@@ -159,7 +159,7 @@ async function launch() {
   assert.ok(!fs.existsSync(statePath), `Run already exists: ${run}. Use a fresh --run directory.`);
   fs.mkdirSync(run, { recursive: true, mode: 0o700 });
   const binary = process.env.ZOTERO_BIN || "/Applications/Zotero.app/Contents/MacOS/zotero";
-  assert.ok(fs.existsSync(binary), `Set ZOTERO_BIN to Zotero 10's executable: ${binary}`);
+  assert.ok(fs.existsSync(binary), `Set ZOTERO_BIN to the Zotero 10+ executable: ${binary}`);
   assert.equal(process.platform, "darwin", "This native Marionette recipe is verified on macOS only");
   const sourceHash = fingerprint();
   const setupLog = [];
