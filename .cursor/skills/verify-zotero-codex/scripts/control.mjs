@@ -194,6 +194,23 @@ async function launch() {
   };
   const profile = path.join(scratch, "profile");
   fs.writeFileSync(path.join(profile, "user.js"), Object.entries(prefs).map(([key, value]) => `user_pref(${JSON.stringify(key)}, ${JSON.stringify(value)});`).join("\n"));
+  const xpiHash = crypto.createHash("sha256").update(fs.readFileSync(xpi)).digest("hex");
+  await startInstance({ binary, profile, version: manifest.version, sourceHash, xpiHash });
+}
+
+async function restart() {
+  const client = await connect();
+  try {
+    await doctor(client);
+    await client.evaluate("Services.prefs.savePrefFile(null); return true;");
+  } finally { await client.close(); }
+  const previous = state();
+  await stopOwned(previous);
+  record("restart", { previousPID: previous.pid });
+  await startInstance(previous);
+}
+
+async function startInstance({ binary, profile, version, sourceHash, xpiHash }) {
   const log = fs.openSync(path.join(run, "zotero.log"), "a");
   const args = ["--new-instance", "--profile", profile, "--marionette", "--remote-allow-system-access", "-ZoteroDebugText"];
   const child = spawn(binary, args, {
@@ -202,20 +219,21 @@ async function launch() {
   child.on("error", error => record("launch-error", error.message));
   child.unref(); fs.closeSync(log);
   assert.ok(child.pid, "Zotero did not start");
-  json(statePath, { run, profile, pid: child.pid, binary, args, version: manifest.version,
-    sourceHash, xpiHash: crypto.createHash("sha256").update(fs.readFileSync(xpi)).digest("hex"), started: new Date().toISOString() });
+  json(statePath, { run, profile, pid: child.pid, binary, args, version,
+    sourceHash, xpiHash, started: new Date().toISOString() });
   record("launch", { pid: child.pid, binary, args });
   try {
     for (let i = 0; i < 120; i++) {
       if (fs.existsSync(path.join(profile, "MarionetteActivePort")) && fs.existsSync(path.join(profile, "extensions.json"))) {
-        const c = await connect();
+        let c;
         try {
+          c = await connect();
           const result = await doctor(c);
           json(path.join(run, "doctor.json"), result);
           console.log(JSON.stringify({ run, pid: child.pid, ready: true, doctor: result }, null, 2));
           return;
         } catch (error) { if (i === 119) throw error; }
-        finally { await c.close(); }
+        finally { await c?.close(); }
       }
       await delay(500);
     }
@@ -479,6 +497,12 @@ async function prove(client) {
     assert.equal(selected.checked, value);
     assert.equal(selected.stored, value);
     assert.equal(selected.disabled, false);
+    if (!value) {
+      await drive(client, "key", ui(".zcs-input"), "Escape");
+      assert.ok(await client.evaluate("return document.querySelector(arguments[0]).hidden;", [ui(".zcs-permissions-card")]));
+      await drive(client, "click", ui(".zcs-permissions-trigger"));
+      assert.equal(await client.evaluate(`${elementScript} return e.checked;`, [ui(".zcs-permission-network input")]), false);
+    }
     networkSelections.push(selected);
     await snapshot(client, `permissions-network-${value ? "on" : "off"}`);
   }
@@ -518,6 +542,8 @@ async function prove(client) {
         assert.equal(selected.networkDisabled, true);
       }
       selections.push({key,value,...selected});
+      // Separate successive option and trigger clicks on overlapping menu rows.
+      await delay(500);
     }
   }
   await snapshot(client, "permissions-changed");
@@ -549,10 +575,7 @@ async function prove(client) {
   return result;
 }
 
-async function cleanup() {
-  if (!fs.existsSync(statePath)) return;
-  const s = state();
-  if (s.cleaned) return;
+async function stopOwned(s) {
   const processInfo = spawnSync("ps", ["-p", String(s.pid), "-o", "command="], { encoding: "utf8" });
   if (processInfo.stderr?.includes("not permitted")) throw new Error("Process inspection needs host permission; rerun cleanup outside the command sandbox");
   assert.ok(processInfo.status === 0 || (processInfo.status === 1 && !processInfo.stderr?.trim()), "Could not establish process ownership; scratch preserved");
@@ -582,6 +605,13 @@ async function cleanup() {
     }
     record("stopped-owned-processes", [...owned]);
   }
+}
+
+async function cleanup() {
+  if (!fs.existsSync(statePath)) return;
+  const s = state();
+  if (s.cleaned) return;
+  await stopOwned(s);
   if (fs.existsSync(scratch)) {
     const trash = spawnSync("trash", [scratch], { encoding: "utf8" });
     assert.equal(trash.status, 0, trash.error?.message || trash.stderr?.trim() || "Could not move scratch to Trash");
@@ -596,11 +626,21 @@ async function cleanup() {
 async function main() {
   if (command === "launch") return launch();
   if (command === "cleanup") return cleanup();
-  assert.ok(["doctor","windows","focus","seed","prove","snapshot","read","click","hover","dblclick","drag","drag2d","wheel","zoom","fill","key","native-key","select","check","close-window"].includes(command), "Use launch|doctor|windows|focus|seed|prove|snapshot LABEL|read SCRIPT_FILE|click SELECTOR|hover SELECTOR|dblclick SELECTOR|drag SELECTOR DELTA_Y|drag2d SELECTOR DELTA_X DELTA_Y|wheel SELECTOR DELTA_X DELTA_Y|zoom SELECTOR DELTA_Y|fill SELECTOR VALUE|key SELECTOR KEY|native-key SELECTOR KEY|select SELECTOR VALUE|check SELECTOR true|close-window --window preferences|cleanup --run DIRECTORY [--entry library|reader]");
+  if (command === "restart") return restart();
+  assert.ok(["open-settings","doctor","windows","focus","seed","prove","snapshot","read","click","hover","dblclick","drag","drag2d","wheel","zoom","fill","key","native-key","select","check","close-window"].includes(command), "Use launch|restart|open-settings|doctor|windows|focus|seed|prove|snapshot LABEL|read SCRIPT_FILE|click SELECTOR|hover SELECTOR|dblclick SELECTOR|drag SELECTOR DELTA_Y|drag2d SELECTOR DELTA_X DELTA_Y|wheel SELECTOR DELTA_X DELTA_Y|zoom SELECTOR DELTA_Y|fill SELECTOR VALUE|key SELECTOR KEY|native-key SELECTOR KEY|select SELECTOR VALUE|check SELECTOR true|close-window --window preferences|cleanup --run DIRECTORY [--entry library|reader]");
   const client = await connect();
   try {
     let result;
     if (command === "doctor") { result = await doctor(client); json(path.join(run, "doctor.json"), result); }
+    else if (command === "open-settings") {
+      await doctor(client);
+      result = await client.evaluate(`
+        const menu = document.getElementById("menu_EditPreferencesItem");
+        if (!menu || menu.disabled) throw new Error("Zotero Settings command unavailable");
+        menu.doCommand();
+        return menu.id;`);
+      record("open-settings", result);
+    }
     else if (command === "windows") result = client.windows;
     else if (command === "focus") { result = await client.evaluate("window.focus(); return document.title;"); record("focus", { title: result }); }
     else if (command === "seed") result = await seed(client);
