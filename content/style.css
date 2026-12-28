@@ -1544,9 +1544,17 @@ display: flex;
   border: 1px solid var(--zcs-border-strong) !important;
   border-radius: 999px !important;
   color: CanvasText;
-  font-size: 19px;
-  font-weight: 350;
-  line-height: 1;
+}
+
+.zcs-add-button .zcs-ui-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.zcs-send-button .zcs-ui-icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.9;
 }
 
 .zcs-model-trigger {

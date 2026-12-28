@@ -251,6 +251,7 @@
   function createUIIcon(doc, name) {
     const paths = {
       codex: "M8 4 3 9l5 5m8-10 5 5-5 5M13.5 2l-3 14",
+      send: "M9 15.5v-13M3 8.5l6-6 6 6",
       plus: "M9 3v12M3 9h12",
       search: "M12 12l4 4M13 7.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0",
       refresh: "M15 7a6 6 0 1 0-1 6M15 2v5h-5",
@@ -401,7 +402,10 @@
   }
 
   function setButtonLabel(button, label, l10nID, fallbackTitle) {
-    button.textContent = label;
+    if (label === "↑" && button.ownerDocument) {
+      if (!button.firstElementChild) button.replaceChildren(createUIIcon(button.ownerDocument, "send"));
+    }
+    else button.textContent = label;
     button.title = fallbackTitle;
     button.setAttribute("aria-label", fallbackTitle);
     setL10n(button, l10nID);
@@ -1214,7 +1218,8 @@
       imageInput.hidden = true;
       const composerFooter = create(doc, "div", "zcs-composer-footer");
       const composerTools = create(doc, "div", "zcs-composer-tools");
-      const contextAddButton = create(doc, "button", "zcs-composer-tool zcs-add-button", "+");
+      const contextAddButton = create(doc, "button", "zcs-composer-tool zcs-add-button");
+      contextAddButton.append(createUIIcon(doc, "plus"));
       contextAddButton.type = "button";
       contextAddButton.title = "Add content";
       contextAddButton.setAttribute("aria-label", "Add content");
