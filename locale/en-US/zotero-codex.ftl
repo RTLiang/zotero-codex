@@ -203,7 +203,6 @@ zotero-codex-error-disconnected = The connection to Codex was lost.
 zotero-codex-error-server = Codex returned an error.
 zotero-codex-error-register-sidebar = Could not register the Codex for Zotero sidebar.
 zotero-codex-chat-running = Replying…
-zotero-codex-chat-completed = Codex reply ready
 zotero-codex-chat-failed = Codex reply failed
 zotero-codex-command-menu =
     .aria-label = Commands and skills

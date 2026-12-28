@@ -4852,9 +4852,8 @@
         if (this.completedTurnIDs.size > 500) this.completedTurnIDs.delete(this.completedTurnIDs.values().next().value);
       }
       if (status === "completed" && run.titleRequest) void this.autoNameThread(run.titleRequest, completion);
-      const visible = [...this.views.values()].some((view) => view.isThreadVisible(run.threadID));
-      if (!visible && status !== "interrupted") {
-        void this.notifyTurnCompleted(run, status).catch((error) => this.log("Chat notification failed", error));
+      if (status === "failed" && ![...this.views.values()].some(view => view.isThreadVisible(run.threadID))) {
+        void this.notifyTurnFailed(run).catch((error) => this.log("Chat notification failed", error));
       }
       for (const view of this.views.values()) {
         if (view.threadID === run.threadID) {
@@ -4891,12 +4890,8 @@
       }
     }
 
-    async notifyTurnCompleted(run, status) {
-      const failed = status === "failed";
-      const headline = await formatValue(
-        run.doc, failed ? "zotero-codex-chat-failed" : "zotero-codex-chat-completed",
-        null, failed ? "Codex reply failed" : "Codex reply ready",
-      );
+    async notifyTurnFailed(run) {
+      const headline = await formatValue(run.doc, "zotero-codex-chat-failed", null, "Codex reply failed");
       if (this.shuttingDown) return;
       try {
         const alerts = global.Cc["@mozilla.org/alerts-service;1"].getService(global.Ci.nsIAlertsService);

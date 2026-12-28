@@ -59,7 +59,7 @@ When an interactive view helps explain the answer, Codex can include a chart, sl
 
 - Works in Zotero's item details pane and PDF reader.
 - Find, search, open, and continue conversations, with live responses and activity updates.
-- Switch chats or start a new one while a reply runs in the background. Returning to a running chat restores its progress and Stop button. Background replies show a desktop notification when ready; click it to return to the chat.
+- Switch chats or start a new one while a reply runs in the background. Returning to a running chat restores its progress and Stop button. Successful replies finish silently. If a background reply fails, click its notification to return to the chat.
 - Start a conversation from a paper or return to one you already started.
 - Replies omit repeated avatars and Codex labels. The composer uses aligned, circular buttons of a consistent size.
 - Drag to select and copy part of a message.

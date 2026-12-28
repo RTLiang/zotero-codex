@@ -203,7 +203,6 @@ zotero-codex-error-disconnected = 与 Codex 的连接已中断。
 zotero-codex-error-server = Codex 返回错误。
 zotero-codex-error-register-sidebar = 无法注册 Codex for Zotero 侧栏。
 zotero-codex-chat-running = 正在回答…
-zotero-codex-chat-completed = Codex 回答已完成
 zotero-codex-chat-failed = Codex 回答失败
 zotero-codex-command-menu =
     .aria-label = 命令与技能

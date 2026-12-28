@@ -38,7 +38,7 @@ function session() {
     setPreference: (key, value) => preferences.set(key, value),
     log: (_message, error) => { if (error) throw error; },
   });
-  manager.notifyTurnCompleted = async (run, status) => notifications.push([run.threadID, status]);
+  manager.notifyTurnFailed = async (run) => notifications.push(run.threadID);
   return { manager, client, calls, notifications };
 }
 
@@ -97,7 +97,7 @@ test("keeps chat switching available while a reply is running", () => {
   assert.equal(view.elements.sendButton.textContent, "■");
 });
 
-test("a background completion preserves the draft while another window has focus", async () => {
+test("a silent background completion preserves the draft while another window has focus", async () => {
   const { manager, client, notifications } = session();
   const view = viewFor(manager);
   view.elements.input.value = "Keep my next question";
@@ -107,7 +107,7 @@ test("a background completion preserves the draft while another window has focus
   client.emit("turn/completed", { threadId: "A", turn: { id: "turn-A", status: "completed" } });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(view.elements.input.value, "Keep my next question");
-  assert.deepEqual(notifications, [["A", "completed"]]);
+  assert.deepEqual(notifications, []);
   assert.equal(view.running, false);
   assert.equal(manager.runningTurns.size, 0);
 });
@@ -125,7 +125,7 @@ test("a new chat has a send button while the previous reply keeps running", () =
   assert.equal(manager.runningTurns.has("A"), true);
 });
 
-test("switches between concurrent replies and notifies once without disturbing the foreground chat", async () => {
+test("switches between concurrent replies silently without disturbing the foreground chat", async () => {
   const { manager, client, calls, notifications } = session();
   const view = viewFor(manager);
   view.elements.input.value = "Explain document A";
@@ -146,7 +146,7 @@ test("switches between concurrent replies and notifies once without disturbing t
   const completed = { threadId: "B", turn: { id: "turn-B", status: "completed" } };
   client.emit("turn/completed", completed);
   client.emit("turn/completed", completed);
-  assert.deepEqual(notifications, [["B", "completed"]]);
+  assert.deepEqual(notifications, []);
   assert.equal(view.threadID, "A");
   assert.equal(view.running, true);
   assert.equal(view.activeTurnID, "turn-A");
@@ -164,8 +164,21 @@ test("retains background turns after the originating view is closed and names ea
   manager.views.delete(view);
   client.emit("turn/completed", { threadId: "A", turn: { id: "a", status: "completed" } });
   client.emit("turn/completed", { threadId: "B", turn: { id: "b", status: "completed" } });
-  assert.deepEqual(notifications, [["A", "completed"], ["B", "completed"]]);
+  assert.deepEqual(notifications, []);
   assert.deepEqual(titles, ["A", "B"]);
+});
+
+test("only failed background turns alert, once per turn", () => {
+  const { manager, client, notifications } = session();
+  const view = viewFor(manager);
+  view.unsubscribe();
+  for (const id of ["A", "B"]) {
+    manager.trackTurn(id, { turnID: id });
+    const event = { threadId: id, turn: { id, status: "failed" } };
+    client.emit("turn/completed", event);
+    client.emit("turn/completed", event);
+  }
+  assert.deepEqual(notifications, ["B"]);
 });
 
 test("does not announce foreground or interrupted replies and ignores stale completions", () => {
@@ -201,7 +214,7 @@ test("a late turn-start response cannot change the newly selected chat", async (
 
 test("writer contention restores the draft and images after refreshing rejected history", async () => {
   const { manager, client } = session();
-  manager.notifyTurnCompleted = async () => {};
+  manager.notifyTurnFailed = async () => {};
   const view = viewFor(manager);
   const error = Object.assign(new Error("Chat in use"), { l10nID: "zotero-codex-error-thread-busy" });
   client.startTurn = async () => { throw error; };
@@ -229,7 +242,7 @@ test("does not revive a completed turn from a stale history response", async () 
   assert.equal(manager.runningTurns.size, 0);
 });
 
-test("native notification uses the chat title and opens the corresponding chat on click", async () => {
+test("native failure notification uses the chat title and opens the corresponding chat on click", async () => {
   const { manager } = session();
   const previous = { Cc: global.Cc, Ci: global.Ci };
   let args;
@@ -241,8 +254,8 @@ test("native notification uses the chat title and opens the corresponding chat o
     global.Cc = { "@mozilla.org/alerts-service;1": {
       getService: () => ({ showAlertNotification: (...value) => { args = value; } }),
     } };
-    await SidebarManager.prototype.notifyTurnCompleted.call(manager, run, "completed");
-    assert.equal(args[1], "Codex reply ready");
+    await SidebarManager.prototype.notifyTurnFailed.call(manager, run);
+    assert.equal(args[1], "Codex reply failed");
     assert.equal(args[2], "示例文档：步骤说明");
     assert.equal(args[3], true);
     args[5].observe(null, "alertclickcallback");

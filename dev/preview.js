@@ -75,8 +75,8 @@
     getPreference: (key) => preferences.get(key), setPreference: (key, value) => preferences.set(key, value),
     log: (message, error) => { if (error) console.error(message, error); },
   });
-  manager.notifyTurnCompleted = async (run) => {
-    document.title = `Reply ready · ${run.label}`;
+  manager.notifyTurnFailed = async (run) => {
+    document.title = `Reply failed · ${run.label}`;
   };
   const view = new SidebarView(manager, { doc: document, body: document.querySelector("#preview"), tabType: "reader" });
   manager.views.set("preview", view);
